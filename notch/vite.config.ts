@@ -66,6 +66,7 @@ export default defineConfig({
         settings: resolve(__dirname, "settings.html"),
         mochi: resolve(__dirname, "mochi.html"),
         pill: resolve(__dirname, "pill.html"),
+        frame: resolve(__dirname, "frame.html"),
       },
     },
   },

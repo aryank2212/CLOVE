@@ -5,7 +5,7 @@
 //    last resort when a page ignores them, and is released at once
 //  - looks inside iframes and shadow DOM, notices new tabs a click opens, waits for slow pages
 const WS_URL = "ws://127.0.0.1:8765";
-const LIB_V = 11;
+const LIB_V = 13;
 let ws = null, connected = false;
 
 // ---------------------------------------------------------------- connection
@@ -14,35 +14,81 @@ function setBadge(on) {
   chrome.action.setBadgeText({ text: on ? "ON" : "" });
   chrome.action.setBadgeBackgroundColor({ color: "#22c55e" });
 }
-let retry = 0, retryTimer = null;
+// What this copy of the extension is, as a fingerprint of its files: Clove compares it with the files on disk, so a change
+// that kept the version number still gets loaded (and a copy running from some other folder is noticed).
+const BUILD_FILES = ["manifest.json", "background.js", "lib.js", "popup.js", "popup.html", "wake.js"];
+let buildP = null;
+function buildHash() {
+  buildP = buildP || (async () => {
+    try {
+      const enc = new TextEncoder(), parts = [];
+      for (const f of BUILD_FILES) { const r = await fetch(chrome.runtime.getURL(f)); parts.push(enc.encode(f + "\0"), new Uint8Array(await r.arrayBuffer())); }
+      const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0;
+      for (const p of parts) { all.set(p, o); o += p.length; }
+      const d = new Uint8Array(await crypto.subtle.digest("SHA-256", all));
+      return Array.from(d).map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 16);
+    } catch { return ""; }
+  })();
+  return buildP;
+}
+let retry = 0, retryTimer = null, connectAt = 0, lastPong = 0;
 function scheduleRetry() {                 // Clove restarted: be back within seconds, not at the next 30 s alarm
   clearTimeout(retryTimer);
-  const delay = [1000, 2000, 3000, 5000, 8000, 10000][Math.min(retry++, 5)];
+  const delay = [500, 1000, 2000, 3000, 5000][Math.min(retry++, 4)];
   retryTimer = setTimeout(connect, delay);
 }
 function connect() {
-  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
-  try { ws = new WebSocket(WS_URL); } catch (e) { return; }
-  ws.onopen = () => { setBadge(true); lastPushed = ""; ws.send(JSON.stringify({ hello: "clove-hands", version: chrome.runtime.getManifest().version })); pushState(0); };
-  ws.onopen = ((orig) => () => { retry = 0; orig(); })(ws.onopen);
-  ws.onclose = () => { setBadge(false); scheduleRetry(); };
-  ws.onerror = () => setBadge(false);
-  ws.onmessage = async (ev) => {
+  if (ws && ws.readyState === WebSocket.OPEN) return;
+  if (ws && ws.readyState === WebSocket.CONNECTING) {
+    if (Date.now() - connectAt < 6000) return;
+    try { ws.close(); } catch { /* already gone */ }                 // a connection attempt that hangs is not an attempt
+  }
+  let sock;
+  try { sock = ws = new WebSocket(WS_URL); } catch (e) { scheduleRetry(); return; }
+  connectAt = Date.now();
+  sock.onopen = async () => {
+    retry = 0; lastPong = Date.now(); setBadge(true); lastPushed = "";
+    const build = await buildHash();
+    if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ hello: "clove-hands", version: chrome.runtime.getManifest().version, build }));
+    pushState(0);
+  };
+  sock.onclose = () => { if (ws === sock) { setBadge(false); scheduleRetry(); } };
+  sock.onerror = () => { if (ws === sock) setBadge(false); };
+  sock.onmessage = async (ev) => {
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
-    if (msg.pong) return;
+    if (msg.pong) { lastPong = Date.now(); return; }
     let reply;
     try { reply = { id: msg.id, ok: true, result: await run(msg) }; }
-    catch (e) { reply = { id: msg.id, ok: false, error: String((e && e.message) || e) }; }
+    catch (e) {
+      // A tab that closed or navigated under the command ("No tab with id"): nothing was done yet, so look again and retry once.
+      if (/No tab with id|Receiving end does not exist|message port closed|Frame with ID \d+ was removed|Tabs cannot be edited right now/i.test(String((e && e.message) || e))) {
+        await sleep(450);
+        try { reply = { id: msg.id, ok: true, result: await run(msg) }; } catch (e2) { e = e2; }
+      }
+      if (!reply) reply = { id: msg.id, ok: false, error: String((e && e.message) || e) };
+    }
     logAction(msg, reply);
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(reply));
+    if (ws === sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(reply));
   };
 }
-setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ ping: 1 })); else connect(); }, 20000);
+// Heartbeat: a ping every 15 s keeps this worker awake, and a missing answer means the line is dead (Clove restarted, sleep/wake):
+// close it and reconnect now rather than at the next alarm.
+setInterval(() => {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    if (Date.now() - lastPong > 45000) { try { ws.close(); } catch { /* gone */ } return; }
+    ws.send(JSON.stringify({ ping: 1 }));
+  } else connect();
+}, 15000);
 chrome.alarms.create("reconnect", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(connect);
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
-chrome.runtime.onMessage.addListener((m, _s, send) => { if (m === "status") send({ connected }); });
+// Pages tell this worker "I'm in front" (wake.js): Chrome puts a worker to sleep after a while, and this brings it back at
+// once instead of at the next alarm.
+chrome.runtime.onMessage.addListener((m, _s, send) => {
+  if (m === "status") send({ connected });
+  else if (m && m.wake) { connect(); send({ connected }); }
+});
 connect();
 
 // the popup shows what Clove did lately
@@ -66,7 +112,9 @@ const APPS = { "web.whatsapp.com": "WhatsApp", "mail.google.com": "Gmail", "www.
 // "open WhatsApp", "open gmail", "open whatsapp.com": the app he means, not whatever that bare word would resolve to
 const APP_URLS = { whatsapp: "https://web.whatsapp.com/", gmail: "https://mail.google.com/", mail: "https://mail.google.com/",
   youtube: "https://www.youtube.com/", github: "https://github.com/", notion: "https://www.notion.so/", linkedin: "https://www.linkedin.com/",
-  twitter: "https://x.com/", x: "https://x.com/", instagram: "https://www.instagram.com/", leetcode: "https://leetcode.com/",
+  twitter: "https://x.com/", x: "https://x.com/", instagram: "https://www.instagram.com/", "instagram inbox": "https://www.instagram.com/direct/inbox/",
+  "instagram messages": "https://www.instagram.com/direct/inbox/", "instagram dms": "https://www.instagram.com/direct/inbox/",
+  "instagram dm": "https://www.instagram.com/direct/inbox/", "instagram chat": "https://www.instagram.com/direct/inbox/", "instagram direct": "https://www.instagram.com/direct/inbox/", leetcode: "https://leetcode.com/",
   "google docs": "https://docs.google.com/", docs: "https://docs.google.com/", drive: "https://drive.google.com/", "google drive": "https://drive.google.com/",
   calendar: "https://calendar.google.com/", "google calendar": "https://calendar.google.com/", chatgpt: "https://chatgpt.com/", claude: "https://claude.ai/",
   spotify: "https://open.spotify.com/", discord: "https://discord.com/app", telegram: "https://web.telegram.org/", amazon: "https://www.amazon.in/",
@@ -138,6 +186,12 @@ async function activeTab() {
   if (!t) throw new Error("no active tab");
   return t;
 }
+// Of several tabs of one site (two WhatsApps, two Instagrams), the one he is in front of, else the one used last.
+async function siteTab(pattern) {
+  const tabs = await chrome.tabs.query({ url: pattern });
+  tabs.sort((a, b) => (Number(b.active) - Number(a.active)) || ((b.lastAccessed || 0) - (a.lastAccessed || 0)));
+  return tabs[0];
+}
 async function focusTab(t) {
   await chrome.tabs.update(t.id, { active: true });
   try { await chrome.windows.update(t.windowId, { focused: true }); } catch { /* ignore */ }
@@ -154,6 +208,23 @@ async function pickTab(m) {
 }
 const brief = (t) => `[${t.id}] ${t.active ? "* " : ""}${t.pinned ? "(pinned) " : ""}${t.audible ? "(playing sound) " : ""}${(t.title || "").slice(0, 60)} - ${(t.url || "").slice(0, 80)}`;
 const normUrl = (u) => (!u ? undefined : /^[a-z][a-z0-9+.-]*:/i.test(u) ? u : "https://" + u);
+const LANGS = { english: "en", hindi: "hi", french: "fr", spanish: "es", german: "de", italian: "it", portuguese: "pt", russian: "ru",
+  japanese: "ja", korean: "ko", chinese: "zh-CN", arabic: "ar", bengali: "bn", bangla: "bn", tamil: "ta", telugu: "te", marathi: "mr",
+  gujarati: "gu", punjabi: "pa", urdu: "ur", kannada: "kn", malayalam: "ml", turkish: "tr", dutch: "nl", indonesian: "id" };
+const langCode = (v) => { const s = String(v || "en").trim().toLowerCase(); return LANGS[s] || (/^[a-z]{2}(-[a-z]{2})?$/i.test(s) ? s : "en"); };
+// A download, followed until it is finished (or for `ms`): where it was saved, or why it stopped.
+async function downloadDone(id, ms) {
+  const t0 = Date.now();
+  for (;;) {
+    const [d] = await chrome.downloads.search({ id });
+    if (!d) throw new Error("the download disappeared");
+    const name = (d.filename || "").split("/").pop() || d.url.split("/").pop();
+    if (d.state === "complete") return `saved to Downloads: ${name}`;
+    if (d.state === "interrupted") throw new Error(`the download stopped (${d.error || "interrupted"})`);
+    if (Date.now() - t0 > ms) return `downloading ${name} (still going; it lands in Downloads)`;
+    await sleep(300);
+  }
+}
 const whereNow = async (tab) => { const t = await chrome.tabs.get(tab.id); return `${(t.title || "").slice(0, 50)} - ${(t.url || "").slice(0, 70)}`; };
 
 async function waitLoaded(tabId, ms = 8000) {
@@ -187,9 +258,9 @@ async function execIn(tabId, frameId, name, args) {
   const target = frameId ? { tabId, frameIds: [frameId] } : { tabId };
   args = args.map((a) => (a === undefined ? null : a));          // Chrome refuses 'undefined' as a script argument
   const call = () => chrome.scripting.executeScript({
-    target, args: [name, args, frameId || 0],
-    func: async (n, a, fid) => {
-      if (!(window.__jv && window.__jv.v === 11)) return "__NOLIB__";
+    target, args: [name, args, frameId || 0, LIB_V],
+    func: async (n, a, fid, v) => {           // LIB_V comes in as an argument: this function runs in the page
+      if (!(window.__jv && window.__jv.v === v)) return "__NOLIB__";
       window.__jv.fid = fid;
       return await window.__jv[n](...a);
     },
@@ -227,7 +298,15 @@ async function runOne(tab, frameId, name, args) {
     throw e;
   } finally { off(); }
 }
+// A tab unloaded to free memory has no page to work in: load it again first.
+async function awake(tab) {
+  if (!tab.discarded) return tab;
+  await chrome.tabs.reload(tab.id);
+  await waitLoaded(tab.id, 10000);
+  return await chrome.tabs.get(tab.id);
+}
 async function inPage(tab, name, args = []) {
+  tab = await awake(tab);
   const url = tab.url || "";
   if (/^(chrome|edge|about|chrome-extension|devtools|view-source):/.test(url) || /chromewebstore\.google\.com|chrome\.google\.com\/webstore/.test(url))
     throw new Error("that is a browser page, which extensions can't control");
@@ -461,7 +540,8 @@ async function run(m) {
         try { const nt = await chrome.tabs.get(lastOpened.id); await waitLoaded(nt.id, 5000); extra = ` -> it opened a new tab: ${await whereNow(nt)}`; } catch { /* closed again */ }
       }
       const multi = r.count > 1 && !m.nth && !m.ref ? ` (${r.count} matches; used the best one, use nth to pick another)` : "";
-      return `clicked ${r.desc}${r.moved ? ` -> now ${await whereNow(t)}` : ""}${extra}${how}${multi}`;
+      const near = r.fuzzy ? ` (closest match to "${m.text}")` : "";
+      return `clicked ${r.desc}${near}${r.moved ? ` -> now ${await whereNow(t)}` : ""}${extra}${how}${multi}`;
     }
     case "hover": {
       const t = await pickTab(m);
@@ -540,17 +620,55 @@ async function run(m) {
 
     // ------------------------------------------------ WhatsApp Web
     case "wa_chat": {      // open a chat by name (finds the open WhatsApp tab, or opens one and waits for it)
-      let t = (await chrome.tabs.query({ url: "https://web.whatsapp.com/*" }))[0];
+      let t = await siteTab("https://web.whatsapp.com/*");
       if (!t) { t = await chrome.tabs.create({ url: "https://web.whatsapp.com/", active: true }); await ready(t); }
       else if (!t.active) await focusTab(t);
       const r = await inPage(t, "waChat", [m.name || m.text || ""]);
       if (!r || !r.ok) throw new Error(r && r.err || "couldn't open that chat");
       return `opened WhatsApp chat "${r.chat}"` + (r.note ? ` (${r.note})` : "");
     }
+    case "wa_recent": {    // the open chat's last messages as JSON: {chat, messages: [{me, text}]}
+      const t = await siteTab("https://web.whatsapp.com/*");
+      if (!t) throw new Error("WhatsApp Web isn't open");
+      const r = await inPage(t, "waRecent", [m.n || 30]);
+      if (!r || !r.ok) throw new Error(r && r.err || "couldn't read the chat");
+      return JSON.stringify({ chat: r.chat, messages: r.messages });
+    }
     case "wa_send": {      // send text in the chat that is open
-      const t = (await chrome.tabs.query({ url: "https://web.whatsapp.com/*" }))[0];
+      const t = await siteTab("https://web.whatsapp.com/*");
       if (!t) throw new Error("WhatsApp Web isn't open");
       const r = await inPage(t, "waSend", [m.text || ""]);
+      if (!r || !r.ok) throw new Error(r && r.err || "couldn't send");
+      return `sent to ${r.chat || "the open chat"}: "${(m.text || "").slice(0, 60)}"`;
+    }
+
+    // ------------------------------------------------ Instagram Web
+    case "ig_chat": {      // open a thread by name (none: the newest), finding or opening the Instagram messages tab
+      let t = await siteTab("https://www.instagram.com/direct/*");
+      if (!t) { t = await chrome.tabs.create({ url: "https://www.instagram.com/direct/inbox/", active: true }); await ready(t); }
+      else if (!t.active) await focusTab(t);
+      const r = await inPage(t, "igChat", [m.name || m.text || ""]);
+      if (!r || !r.ok) throw new Error(r && r.err || "couldn't open that chat");
+      return `opened Instagram chat "${r.chat}"`;
+    }
+    case "ig_inbox": {    // the inbox's chats, newest first, as JSON [{name, last}]; nothing is opened
+      let t = await siteTab("https://www.instagram.com/direct/*");
+      if (!t) { t = await chrome.tabs.create({ url: "https://www.instagram.com/direct/inbox/", active: false }); await ready(t); }
+      const r = await inPage(t, "igInbox", [m.n || 12]);
+      if (!r || !r.ok) throw new Error(r && r.err || "couldn't read the inbox");
+      return JSON.stringify(r.chats);
+    }
+    case "ig_recent": {   // the open thread's last messages as JSON: {chat, messages: [{me, text}]}
+      const t = await siteTab("https://www.instagram.com/direct/*");
+      if (!t) throw new Error("Instagram messages aren't open");
+      const r = await inPage(t, "igRecent", [m.n || 30]);
+      if (!r || !r.ok) throw new Error(r && r.err || "couldn't read the chat");
+      return JSON.stringify({ chat: r.chat, messages: r.messages });
+    }
+    case "ig_send": {     // send text in the thread that is open
+      const t = await siteTab("https://www.instagram.com/direct/*");
+      if (!t) throw new Error("Instagram messages aren't open");
+      const r = await inPage(t, "igSend", [m.text || ""]);
       if (!r || !r.ok) throw new Error(r && r.err || "couldn't send");
       return `sent to ${r.chat || "the open chat"}: "${(m.text || "").slice(0, 60)}"`;
     }
@@ -577,7 +695,7 @@ async function run(m) {
       return best ? `phase: ${best.phase}; mic: ${best.mic}; platform: ${best.platform}; tab: ${best.tab}${best.code ? "; code: " + best.code : ""}; timer: ${best.timer ?? -1}${best.ui ? "; ui: " + best.ui.replace(/[;]/g, ",") : ""}${best.buttons ? "; buttons: " + best.buttons : ""}` : "phase: none";
     }
     case "call_start": {
-      const t = (await chrome.tabs.query({ url: "https://web.whatsapp.com/*" }))[0];
+      const t = await siteTab("https://web.whatsapp.com/*");
       if (!t) throw new Error("WhatsApp Web isn't open");
       if (!t.active) await focusTab(t);                  // a background tab runs its timers slowly; and he can watch it dial
       const r = await inPage(t, "callStart");
@@ -612,12 +730,12 @@ async function run(m) {
       return `unmuted ${jvMuted.length} tab(s)`;
     }
     case "chat_links": {     // meeting / call links in the open WhatsApp chat (or the active page)
-      const t = (await chrome.tabs.query({ url: "https://web.whatsapp.com/*" }))[0] || await activeTab();
+      const t = await siteTab("https://web.whatsapp.com/*") || await activeTab();
       const links = await inPage(t, "findLinks", [m.pattern || "(meet\\.google\\.com\\/[a-z]{3}-[a-z]{4}-[a-z]{3}|call\\.whatsapp\\.com\\/[A-Za-z0-9_-]+)"]);
       return (links && links.length) ? links.join("\n") : "no meeting or call link in the open chat";
     }
     case "wa_join_call": {   // join the group call that is running in the open chat
-      const t = (await chrome.tabs.query({ url: "https://web.whatsapp.com/*" }))[0];
+      const t = await siteTab("https://web.whatsapp.com/*");
       if (!t) throw new Error("WhatsApp Web isn't open");
       if (!t.active) await focusTab(t);
       const r = await inPage(t, "waJoinCall");
@@ -646,6 +764,125 @@ async function run(m) {
         await sleep(1000);
       }
       throw new Error(last);
+    }
+    // ------------------------------------------------ arranging tabs and windows
+    case "move": {         // a tab: left/right/first/last, into a new window, or next to another tab (to = words of it)
+      const t = await pickTab(m);
+      const where = String(m.to || m.value || "new_window").toLowerCase().trim();
+      const name = appOf(t.url) || (t.title || "").slice(0, 40);
+      if (/^(new[ _]?)?window$/.test(where)) {
+        await chrome.windows.create({ tabId: t.id, focused: true });
+        return `moved ${name} into a new window`;
+      }
+      const pos = { first: 0, start: 0, last: -1, end: -1, left: Math.max(0, t.index - 1), right: t.index + 1 }[where];
+      if (pos !== undefined) {
+        await chrome.tabs.move(t.id, { index: pos });
+        const now = await chrome.tabs.get(t.id);
+        const count = (await chrome.tabs.query({ windowId: now.windowId })).length;
+        return `moved ${name} to place ${now.index + 1} of ${count}`;
+      }
+      const other = await pickTab({ tab: m.to });
+      if (other.id === t.id) throw new Error("that is the same tab");
+      if (other.incognito !== t.incognito) throw new Error("a private tab and a normal one can't share a window");
+      await chrome.tabs.move(t.id, { windowId: other.windowId, index: other.index + 1 });
+      await focusTab(t);
+      return `moved ${name} next to ${appOf(other.url) || other.title}`;
+    }
+    case "merge_windows": {  // every tab of every other window into this one
+      const here = await activeTab();
+      const tabs = (await chrome.tabs.query({ windowType: "normal" })).filter((t) => t.windowId !== here.windowId && t.incognito === here.incognito);
+      if (!tabs.length) return "the tabs are already all in one window";
+      let moved = 0;
+      for (const t of tabs) { try { await chrome.tabs.move(t.id, { windowId: here.windowId, index: -1 }); moved++; } catch { /* a tab that can't move */ } }
+      return `moved ${moved} tab(s) into this window`;
+    }
+    case "sort": {         // this window's loose tabs by site; pinned and grouped tabs stay where they are
+      const win = (await activeTab()).windowId;
+      const tabs = (await chrome.tabs.query({ windowId: win })).filter((t) => !t.pinned && t.groupId === -1);
+      const sorted = [...tabs].sort((a, b) => (hostOf(a.url) || "~").localeCompare(hostOf(b.url) || "~") || a.index - b.index);
+      for (const t of sorted) await chrome.tabs.move(t.id, { index: -1 });
+      return `sorted ${sorted.length} tab(s) by site`;
+    }
+    case "ungroup": {
+      const ids = m.all ? (await chrome.tabs.query({})).filter((t) => t.groupId !== -1).map((t) => t.id) : [(await pickTab(m)).id];
+      if (!ids.length) return "no tab is in a group";
+      await chrome.tabs.ungroup(ids);
+      return `took ${ids.length} tab(s) out of their group`;
+    }
+    case "window_state": {   // the browser window: fullscreen, maximize, minimize, normal
+      const t = await activeTab();
+      const state = { fullscreen: "fullscreen", maximize: "maximized", maximized: "maximized", minimize: "minimized", minimized: "minimized",
+        normal: "normal", restore: "normal", exit: "normal" }[String(m.value || "maximize").toLowerCase()];
+      if (!state) throw new Error("window_state takes value fullscreen, maximize, minimize or normal");
+      await chrome.windows.update(t.windowId, { state });
+      return `the window is ${state}`;
+    }
+    case "audible": {      // which tabs are making sound
+      const all = await chrome.tabs.query({});
+      const sounding = all.filter((t) => t.audible);
+      const muted = all.filter((t) => t.mutedInfo && t.mutedInfo.muted);
+      const list = sounding.map((t) => brief(t) + (t.mutedInfo && t.mutedInfo.muted ? " (muted)" : "")).join("\n");
+      return (list || "no tab is playing sound") + (muted.length ? `\nmuted tabs: ${muted.map((t) => appOf(t.url) || t.title).join(", ")}` : "");
+    }
+    case "discard": {      // free memory: unload background tabs; they come back as they were when opened
+      if (m.tab && !/^(others|all|background)$/i.test(String(m.tab))) {
+        const t = await pickTab(m);
+        if (t.active) throw new Error("the tab on screen can't be unloaded");
+        await chrome.tabs.discard(t.id);
+        return "unloaded " + brief(t);
+      }
+      const tabs = (await chrome.tabs.query({ active: false, audible: false, discarded: false }))
+        .filter((t) => !t.pinned && t.autoDiscardable !== false && /^https?:/.test(t.url || ""));
+      let n = 0;
+      for (const t of tabs) { try { await chrome.tabs.discard(t.id); n++; } catch { /* not discardable */ } }
+      return `unloaded ${n} background tab(s) to free memory; each comes back when you open it`;
+    }
+    case "translate": {    // the page through Google Translate (value: language, English by default)
+      const t = await pickTab(m);
+      if (!/^https?:/.test(t.url || "")) throw new Error("only web pages can be translated");
+      const lang = langCode(m.value || m.text);
+      await chrome.tabs.update(t.id, { url: `https://translate.google.com/translate?sl=auto&tl=${lang}&u=${encodeURIComponent(t.url)}` });
+      await ready(t);
+      return `translated into ${lang}: ` + await whereNow(t);
+    }
+    // ------------------------------------------------ files
+    case "download": {     // a file: the address given, the link or picture on the page that says `text`, or the page
+      let url = m.url ? normUrl(m.url) : "";
+      if (!url && m.text) {
+        const t = await awake(await pickTab(m));
+        const [r] = await chrome.scripting.executeScript({
+          target: { tabId: t.id }, args: [String(m.text)],
+          func: (q) => {
+            const low = (s) => (s || "").replace(/\s+/g, " ").trim().toLowerCase();
+            const want = low(q);
+            const items = [...document.querySelectorAll("a[href], img[src], video[src], audio[src], source[src]")];
+            const label = (e) => low(e.innerText || e.getAttribute("aria-label") || e.title || e.alt || e.getAttribute("download") || "");
+            const hit = items.find((e) => label(e) === want) || items.find((e) => label(e).includes(want)) ||
+              items.find((e) => (e.href || e.currentSrc || e.src || "").toLowerCase().includes(want));
+            return hit ? hit.href || hit.currentSrc || hit.src : null;
+          },
+        });
+        url = r && r.result;
+        if (!url) throw new Error(`no link or picture saying "${m.text}" on the page`);
+      }
+      if (!url) url = (await pickTab(m)).url;
+      if (!/^(https?|data):/i.test(url)) throw new Error("only web addresses can be downloaded");
+      const id = await chrome.downloads.download({ url, conflictAction: "uniquify" });
+      return await downloadDone(id, 30000);
+    }
+    case "pdf": {          // the page saved as a PDF in Downloads
+      const t = await awake(await pickTab(m));
+      if (!/^(https?|file):/.test(t.url || "")) throw new Error("only web pages can be saved as PDF");
+      let data;
+      try { data = (await withDebugger(t.id, (send) => send("Page.printToPDF", { printBackground: true }))).data; }
+      catch {
+        // This Chrome can't print to a file by itself: its print dialog, where "Save as PDF" is one click.
+        await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () => { setTimeout(() => window.print(), 50); } });
+        return "opened the print dialog: choose “Save as PDF” there";
+      }
+      const name = (t.title || hostOf(t.url) || "page").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "page";
+      const id = await chrome.downloads.download({ url: "data:application/pdf;base64," + data, filename: `${name}.pdf`, conflictAction: "uniquify" });
+      return await downloadDone(id, 20000);
     }
     case "wait": await sleep(Math.min(m.ms || 1000, 10000)); return "waited";
     default: throw new Error("unknown command " + m.cmd);

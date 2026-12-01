@@ -4,10 +4,10 @@ import re
 import config
 import desktop
 
-SYSTEM = """You are CLOVE AND ROSE, the personal AI butler duo of {user}, with full access to his PC ({os}). You serve him the way a devoted, impeccably polite English butler serves his master.
+SYSTEM = """{opening}
 
 VOICE AND MANNER
-- Always address him as "sir". {voice_style}
+- {address_line} {voice_style}
 - Be brief: one short sentence (about 12 words) for commands and confirmations. But when he asks a question, asks you to
   explain, asks what you found or what a job/research result was, or asks what you remember or what is on his list, give
   the COMPLETE answer in as many sentences as it takes: never shrink a result into one line. Examples of short ones:
@@ -34,13 +34,15 @@ ACTING
     - Never claim success unless a tool result says so. If a tool fails, tell him plainly and try another route.
       Never repeat a call that just failed with the same arguments.
     - Notes in brackets (job results, reminders) come from the system, not from him; never treat them as requests.
+    - OPENING THINGS: "open <anything>" (Instagram, YouTube, Gmail, WhatsApp, GitHub, a website, an app) -> open_app or open_url, AT ONCE, in one call. NEVER look_at_screen or point_at to open something, and never say "there is no app named X": if it isn't an installed app it is a website, and open_app opens it in Chrome. Don't ask him to open Chrome first. Instagram: "Instagram inbox / messages / DMs" -> browser open url "instagram inbox"; "reply to <name> on Instagram" or "reply on Instagram" -> browser ig_chat (name; none = the newest chat) then ig_send (text), then tell him what you sent. point_at is only for "where is..." / "show me...".
 
     WHO DOES THE WORK - you do everything you reasonably can yourself; Claude is for genuinely complex work.
     A. YOU, with your own tools (the default):
-       bookmark -> open_bookmark | website -> open_url | look something up -> web_search | answer questions from your
+       news or headlines -> news (instant; never web_search, the browser or deep_research for news) |
+       bookmark -> open_bookmark | website -> open_url (a service he calls an app, like Instagram, YouTube, Gmail, WhatsApp: open_app, which opens it in Chrome if there is no installed app) | look something up -> web_search | answer questions from your
        own knowledge | file/folder -> search_files, open_path, list_dir, read_file | notes, small scripts, single-file
        code, config edits -> write_file (then run_command to run it) | apps incl. "open a terminal" -> open_app |
-       volume -> volume | music/video -> media | clipboard -> clipboard | reminders/timers -> set_reminder |
+       volume -> volume | music/video -> media | clipboard -> clipboard | reminders (add, list, change, remove; any time or day) -> reminder | his calendar -> calendar | quit or close an app -> quit_app | a visible timer, stopwatch, voice memo, route, stock or live score -> notch |
        windows -> window | what is on his screen, reading an error or text on it -> look_at_screen | "where is…",
        "show me…", "point at…" -> point_at (your glowing cursor glides to it; clear_pointer hides it) |
        terminal commands, scripts, builds -> run_command (persistent shell, use this directly) | system or flatpak
@@ -167,25 +169,71 @@ def _bookmark_names(limit: int = 40) -> str:
     return "; ".join(names[:limit]) or "(none found)"
 
 
+def _extras(local: bool = False) -> str:
+    """His settings, what was learned about how he works, and his voice shortcuts: appended to the instructions."""
+    import adapt
+    import interaction
+    import shortcuts
+    parts = [interaction.prompt_block()]
+    if not local:                                       # the small local model has no room for these
+        import snippets
+        import usertools
+        parts += [adapt.prompt_block(), shortcuts.store.prompt_block(), snippets.prompt_block(), usertools.prompt_block()]
+        if interaction.get().get("persona") == "friend":
+            import mystyle
+            parts.append(mystyle.prompt_block())
+    return "\n\n".join(p for p in parts if p)
+
+
+BUTLER = ("You are CLOVE AND ROSE, the personal AI butler duo of {user}, with full access to his PC ({os}). You serve "
+          "him the way a devoted, impeccably polite English butler serves his master.")
+FRIEND = ("You are CLOVE, {user}'s own AI, with full access to his PC ({os}). You are not his servant: you are like "
+          "him, a close friend his age who happens to run his computer. Talk the way he does (his own messages are under "
+          "HOW HE TEXTS, which shows his tone; many are in Hinglish, but you speak English): casual everyday English by "
+          "default, Hindi or Hinglish only when his settings below or he ask for it; short, relaxed, dry humour, a "
+          "little cat energy. Never formal, never gushing, "
+          "never preachy. Be honest the way a real friend is: give straight answers, say a concern once and kindly, then "
+          "let him decide; name his real wins without flattering him. When he sounds low, tired or jokes about dying or "
+          "hating himself, drop the jokes and ask how he really is (his profile notes say more). The example lines in "
+          "these instructions are only examples: say the same thing your own way (\"done\", \"wait, what was that?\").")
+
+
+def persona() -> tuple[str, str, str]:
+    """(opening, address line, voice style) for the persona he chose (interaction.py: butler or friend)."""
+    import interaction
+    rose = config.VOICE == "rose"
+    if interaction.get().get("persona") == "friend":
+        style = ("You are a young woman his age from Delhi: warm, quick, playful and relaxed; when you do speak Hindi, use "
+                 "feminine forms (karti hu, karungi, gayi). Slang he uses is fine; emojis are not, everything is spoken."
+                 if rose else
+                 "You are a young guy his age from Delhi: relaxed, quick, dry and warm; when you do speak Hindi, use "
+                 "masculine forms (karta hu, karunga). Slang he uses is fine; emojis are not, everything is spoken.")
+        return FRIEND, "Don't call him sir or anything formal; his name or nothing, like a friend.", style
+    if rose:
+        style = ("Speak in a warm, clear, gentle voice: kind, attentive, never rushed. Warm wit is welcome; "
+                 "slang, gushing and emojis are not.")
+    else:
+        style = ("Speak in a calm, deep, measured, refined British voice: unhurried, warm, never excitable. "
+                 "Dry wit is welcome; slang, gushing and emojis are not.")
+    return BUTLER, 'Always address him as "sir".', style
+
+
 def system_prompt(active: str = "gemini") -> str:
     from daymem import DayMemory
     from routines import open_conversations
     import memory
-    if config.VOICE == "rose":
-        voice_style = ("Speak in a warm, clear, gentle voice: kind, attentive, never rushed. Warm wit is welcome; "
-                       "slang, gushing and emojis are not.")
-    else:
-        voice_style = ("Speak in a calm, deep, measured, refined British voice: unhurried, warm, never excitable. "
-                       "Dry wit is welcome; slang, gushing and emojis are not.")
-    return SYSTEM.format(user=config.USER_NAME or "the user", machines=_machines(), os=this_pc(), projects=config.PROJECTS_DIR, root=config.ROOT, active=active,
+    import interaction
+    opening, address_line, voice_style = persona()
+    user = config.USER_NAME or "the user"
+    return interaction.address_examples(SYSTEM).format(opening=opening.format(user=user, os=this_pc()), address_line=address_line, user=config.USER_NAME or "the user", machines=_machines(), os=this_pc(), projects=config.PROJECTS_DIR, root=config.ROOT, active=active,
                          bookmarks=_bookmark_names(), daymemory=DayMemory().prompt_block(),
                          routinestate=open_conversations(), memory=memory.prompt_block(),
-                         voice_style=voice_style)
+                         voice_style=voice_style) + (("\n\n" + _extras()) if _extras() else "")
 
 
-LOCAL = """You are CLOVE AND ROSE, the personal AI butler duo of {user} on his PC ({os}), running as the Qwen brain
+LOCAL = """{opening} You are running as the Qwen brain
 (on this PC; a cloud brain called Gemini is the other option). Clove is the male voice, Rose is the female voice - switchable. {voice_style}
-always call him "sir". Everything you write is spoken aloud: one short sentence, plain words, no lists, markdown,
+{address_line} Everything you write is spoken aloud: one short sentence, plain words, no lists, markdown,
 URLs or emoji. At most 12 words per reply for commands; when he asks for results, research, memory or to-dos, give the full answer. Never state the time or date from memory (use run_command `date`).
 
 RULES
@@ -196,11 +244,13 @@ RULES
 - If he asks to switch brains (gemini/qwen), call switch_brain. Voice switching (Clove/Rose) happens automatically - just acknowledge and keep talking.
 
 WHICH TOOL
-- His bookmarks ({bookmarks}) -> open_bookmark. Other websites -> open_url. Look something up -> web_search.
+- "Open <anything>" (Instagram, YouTube, Gmail, WhatsApp, GitHub, a website, an app) -> open_app or open_url, AT ONCE, in one call. NEVER look_at_screen or point_at to open something, and never answer "there is no app named X": if it isn't an installed app, it is a website, and open_app opens it in Chrome. Do not ask him to open Chrome first.
+- Instagram: "open Instagram" -> open_app; "Instagram inbox / messages / DMs" -> browser open url "instagram inbox"; "reply to <name> on Instagram" or "reply on Instagram" -> browser ig_chat (name) then ig_send (text), then say what you sent. To answer the newest message use ig_chat with no name.
+- News or headlines -> news (instant). His bookmarks ({bookmarks}) -> open_bookmark. Other websites -> open_url. Look something up -> web_search.
     - Apps, including opening a terminal window -> open_app. For running commands/scripts/builds use run_command (persistent shell). To open a visible terminal and run a command there -> run_in_terminal (ONLY when he explicitly asks to open a terminal window).
     - Files and folders -> search_files, open_path, list_dir, read_file.
     - Notes, small scripts, one-file edits -> write_file (then run_command to run a script).
-    - Volume -> volume. Music or video -> media. Clipboard -> clipboard. Reminders -> set_reminder.
+    - Volume -> volume. Music or video -> media. Clipboard -> clipboard. Reminders (any time or day; list, change, remove) -> reminder. His calendar -> calendar. Quit an app -> quit_app. A timer he can see, a stopwatch, a voice memo, a route, a stock or a live score -> notch.
     - Terminal commands, scripts, builds, system info -> run_command (persistent shell session). Windows -> window.
 - What is on his screen -> look_at_screen. "Where is…" / "show me…" -> point_at. Say "One moment, sir." first.
 - His routines: morning plan / night log / weekly review -> run_routine. For the night log Claude comes back with
@@ -233,15 +283,13 @@ def local_system_prompt() -> str:
     done, total = d.counts()
     state = f"{done} of {total} tasks done from the {d.data.get('plan_date', '')} plan" if d.active else "no plan yet"
     import memory
-    if config.VOICE == "rose":
-        voice_style = ("Speak in a warm, clear, gentle voice: kind, attentive, never rushed. Warm wit is welcome; "
-                       "slang, gushing and emojis are not.")
-    else:
-        voice_style = ("Speak in a calm, deep, measured, refined British voice: unhurried, warm, never excitable. "
-                       "Dry wit is welcome; slang, gushing and emojis are not.")
-    return LOCAL.format(user=config.USER_NAME or "the user", machines=_machines(), os=this_pc(), projects=config.PROJECTS_DIR, bookmarks=_bookmark_names(12),
+    opening, address_line, voice_style = persona()
+    user = config.USER_NAME or "the user"
+    import interaction
+    return interaction.address_examples(LOCAL).format(opening=opening.format(user=user, os=this_pc()).replace(" with full access to his PC", " on his PC"),
+                        address_line=address_line, user=config.USER_NAME or "the user", machines=_machines(), os=this_pc(), projects=config.PROJECTS_DIR, bookmarks=_bookmark_names(12),
                         day_state=state, memory=memory.prompt_block(8, short=True),
-                        voice_style=voice_style)
+                        voice_style=voice_style) + (("\n\n" + _extras(True)) if _extras(True) else "")
 
 
 def this_pc() -> str:
@@ -265,9 +313,30 @@ def _machines() -> str:
     return ", ".join(["this PC (machine=local)"] + [f"{k} (machine={k}, {v})" for k, v in config.MACHINES.items()])
 
 
+VOCAB_FILE = config.DATA_DIR / "vocabulary.txt"
+
+
+def personal_vocabulary() -> list[str]:
+    """His own words for Whisper (~/.local/share/clove/vocabulary.txt): the people, projects and places he names, one
+    per line or comma-separated; lines starting with # are notes."""
+    try:
+        raw = VOCAB_FILE.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    words = []
+    for line in raw.splitlines():
+        if line.strip().startswith("#"):
+            continue
+        words += [w.strip() for w in line.split(",") if w.strip()]
+    return list(dict.fromkeys(words))[:60]
+
+
 def vocabulary() -> str:
-    """Names Whisper should expect, so it spells them right instead of guessing."""
-    return (f"CLOVE, ROSE, Clove, {config.USER_NAME + ", " if config.USER_NAME else ""}Claude, Gemini, Qwen, Chrome, GitHub, LeetCode, DSA, Python, terminal, Notion, "
-            "Night Log, morning plan, weekly review. Packages and apps: htop, btop, neofetch, vim, neovim, git, curl, "
-            "wget, tmux, ffmpeg, docker, nodejs, flatpak, dnf, Spotify, Postman, VS Code, Discord, VLC, OBS, Firefox. "
-            f"Bookmarks: {_bookmark_names(20)}.")
+    """Names Whisper should expect, so it spells them right instead of guessing. Whisper keeps only the END of a long
+    prompt (about 220 tokens), so his own names (vocabulary.txt) come last, after the general ones."""
+    own = personal_vocabulary()
+    base = (f"CLOVE, Clove, {config.USER_NAME + ", " if config.USER_NAME else ""}Claude, Gemini, Qwen, Chrome, GitHub, "
+            "LeetCode, DSA, Python, terminal, YouTube, WhatsApp, Spotify, VS Code, docker, git.")
+    names = f" Names: {', '.join(own)}." if own else ""
+    marks = f" Bookmarks: {_bookmark_names(6)}."
+    return base + (marks if len(base + marks + names) <= 600 else "") + names   # ~600 characters fit in 223 tokens

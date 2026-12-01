@@ -42,6 +42,9 @@ whenever Chrome runs; CLOVE opens Chrome itself when it needs the browser.
 |---|---|
 | "open my LeetCode bookmark", "open a terminal", "what time is it" | Clove, instantly |
 | "write a script that…", "make a note…", "volume down", "pause the music", "remind me in 20 minutes" | Clove, instantly |
+| "remind me tomorrow at 9 to call the bank", "move that reminder to 10", "add renew passport by friday to my list", "what's on my calendar today?" | Clove: kept until due (also across restarts), and shown on Clove Notch's Controls and Time pages |
+| "open a terminal and run htop", "quit Steam", "force quit Chrome" | Clove: your own terminal (`$TERMINAL` / `xdg-terminal-exec`); quitting closes the app's windows (force quit asks first) |
+| "download that PDF", "save this page as a PDF", "translate this page to Hindi", "put all my tabs in one window", "which tab is playing sound?" | Clove Hands, in your Chrome |
 | "install htop", "maximize Chrome" (needs the Window Calls extension) | Clove, after you approve the plan |
 | "add a settings page to my clove project", "build me a Flask app…" | Claude Code in a terminal (complex work only) |
 | "star the anthropic SDK repo on GitHub", "fill in this form" | Claude in Chrome |
@@ -224,6 +227,8 @@ into `routines/*.md`) run on demand, headless, with Claude reading your Notion p
   "for yesterday").
 - **Editing a task in Claude?** Update the matching file in `routines/` (the body is the task's prompt). Clove adds
   a short voice adapter on top, so don't put the adapter in the file.
+- **Your own versions** go in `routines/local/` (git ignores it): a file there with the same `key` replaces the
+  default, so your prompts, links and trigger ids stay on your PC.
 - `ROUTINES_TERMINAL=on` shows a terminal while a routine runs; `CLOVE_ROUTINES_DRY_RUN=1` is a test switch that
   stops the night log from saving anything.
 
@@ -244,7 +249,7 @@ into `routines/*.md`) run on demand, headless, with Claude reading your Notion p
 One page (`ui/index.html`, `ui/clove.css`, `ui/clove.js`, fed by `dashboard.py`), shown inside Clove Notch's
 window on its **Assistant** pages when Clove Notch is installed, else in a Chrome app window. It has Clove Notch's
 look (`docs/DESIGN.md`): a black sidebar, a graphite panel, and a band on top of each page where its colour glows.
-- **Sidebar**: Conversation, Activity, Systems, Preferences (Ctrl+1–4), the command palette (Ctrl+K), each
+- **Sidebar**: Today, Conversation, Activity, Systems, Preferences (Ctrl+1–5), the command palette (Ctrl+K), each
   connection from a real check (brain, Gemini API, Chrome extension, your machines, microphone), and CLOVE's state.
 - **Conversation**: the band shows the state in words and the CLOVE mark. The mark walks about while CLOVE waits,
   stops and faces you when it listens, thinks or speaks; its ring follows your voice and CLOVE's, spins while it
@@ -330,6 +335,102 @@ The agent gets `ask_user` (Clove asks you aloud and returns your answer), `tell_
 **Hotkeys** (Hyprland, in `~/.config/hypr/bindings.conf`):
 `bind = SUPER, D, exec, /path/to/clove/scripts/clove-ctl dictate` and `bind = SUPER, C, exec, /path/to/clove/scripts/clove-ctl wake`.
 
+## Learning you, and doing more on its own
+
+Everything below is measured from how you actually use CLOVE (a small local file, `analytics.db`); nothing leaves the PC.
+See it all on the **Analytics** page of CLOVE's window (Ctrl 6), also in Clove Notch's settings window.
+
+| Say | What happens |
+|---|---|
+| "make that a shortcut called work mode" | the actions you just did become one phrase; saying "work mode" runs them all, instantly |
+| "when I say movie night, set the volume to 40 and open Jellyfin" | a shortcut made from a description. Phoning, texting and installing can't be steps, and anything that needs approval still stops and asks |
+| "what's the RTX 5090 price right now?" | a live lookup with Google Search, answered in seconds with its sources, kept in memory |
+| "keep an eye on the MI vs CSK score" | asked again every so often (15 minutes at least, five topics at most); you're told only when it changes |
+| "why are my tests failing?" / "run the tests in clove" | runs the command in the project, finds each failure (file, line, the code around it, who last changed it); "diagnose it" has your best coding agent find the cause without changing anything |
+| "what errors did the clove service log today?" | the warnings and errors from its journal |
+| "what did I research last week?" | finished jobs, research and lookups, by words and by date |
+| "be brief" / "call me boss" / "just show confirmations" | how CLOVE talks: brief, normal or detailed; what it calls you; quick confirmations spoken, shown or silent |
+| "talk like me" / "be a butler again" | the persona: **friend** talks the way you do (Hinglish, short, dry humour, no "sir"), with a few of your own recent messages as its example; **butler** is the polite default |
+| "write replies as me" / "replies as CLOVE" | auto-replies (Preferences › Reply to messages for me) written in your own voice, or saying they're from CLOVE |
+| "quiet hours 22:30 to 7am", "make Priya a VIP", "never read out Instagram" | notification rules: VIPs and urgent words are read out at once; muted apps only show on Clove Notch; quiet hours hold everything except an urgent VIP, with one summary after |
+| "I prefer Firefox for banking" | a preference it follows from then on; it also notices ones you show in conversation |
+| "how are you doing?" / "what have you learned about me?" | its own numbers (actions that worked, reply speed, how often you cut it short) and what it changed because of them |
+
+**Habits.** Start the same routine, focus session or shortcut at about the same time on three weekdays (or three weekend
+days) and CLOVE offers it at that time next day, once. Ignore the offer three times and it stops offering until you start
+it yourself again. With "start predicted routines for me" on (Preferences), it starts your morning plan, night log or
+weekly review itself. "Stop offering the morning plan" mutes one.
+
+**Adapting.** If you cut its answers short often, it keeps them shorter (unless you chose a style). A tool that keeps
+failing for you is flagged to the model, which then checks its result and offers another way. The tools you use most are
+always on offer, and your usual music service and apps are remembered. Unanswered messages from a VIP get one reminder
+after 20 minutes.
+
+## Only your voice, and more on its own
+
+**Voice lock.** Say "learn my voice" and talk normally for about twenty seconds (alone, no music). From then on every
+sound the microphone picks up is checked before anything is sent anywhere: a voice that isn't yours (the TV, someone
+else in the room, a singer) is dropped, and while music or a video plays a sound that is more music than voice is
+dropped even before your voice is learned. It also keeps CLOVE from being cut off when someone else talks over it.
+If it ever ignores you, say "that was me" and it learns that sample. "Stop checking my voice" turns it off; Preferences ›
+Your voice has the same switches. The voiceprint stays on this PC (`~/.local/share/clove/voiceprint.npz`). It describes
+your voice with a speaker-recognition network (WeSpeaker ResNet34, CC-BY-4.0, at
+`~/.local/share/clove/models/speaker.onnx`, run on this PC). Without that file it falls back to your voice's spectrum,
+normalised against 22 other voices shipped with CLOVE, which is less sure. A voiceprint keeps the way it was learned:
+after the model is installed, say "learn my voice" once more to move to it ("is my voice check on?" says if you should).
+
+**"Mute yourself"** (or "stop listening", "turn off your mic"): CLOVE says "Muted, sir." and turns its microphone off once
+it has finished saying it. Unmute with the mic button on Clove Notch or in the window, or say "wake up".
+
+**Speaker-aware microphone.** CLOVE records nothing, but she listens to what goes to your speakers and subtracts it from what her microphone hears, so videos, music and calls aren't taken for you. It learns the room within a few seconds of sound starting. The log says how much it took out ("while that played, 14 dB of it was taken out"). Preferences can turn it off.
+
+**Muted is observation mode.** It looks and sounds muted: no sound, no captions, the notch says muted. But CLOVE still hears you, learns from it and thinks of replies nobody hears; she does no tasks, and a spoken "yes" does not approve anything. What came in while muted is told once when she wakes. Preferences > "Observe while muted" turns this off, and mute is deaf again (only "wake up" is listened for, on this PC). While muted, your speech still goes to Gemini like any conversation.
+
+| Say | What happens |
+|---|---|
+| "undo that" | reverses the last thing it did in ten minutes, when that has a clean opposite (reopens a tab, restores the volume, removes the reminder, to-do or shortcut just made, stops focus, closes the app just opened, puts a setting back) |
+| "what did I miss?" | messages per person, finished jobs, changed watches, reminders and meetings coming up, to-dos due, birthdays; given by itself when you come back after ten minutes away |
+| "how's my disk?" | disk and memory, the biggest folders and a cleanup plan with sizes (nothing removed without your yes); a disk past 90% or memory past 95% is mentioned by itself, once a day |
+| "watch the build" | tells you when a running process ends |
+| "fix it" (after a failing run) | a coding agent fixes it on a new git branch; the command runs again and the fix is kept only if it passes; your branch and files are untouched (asks first) |
+| "review my changes" | what changed since the last commit, with secrets, conflict markers and breakpoints pointed out |
+| "reply to Sam" | two or three drafts for the latest message, read out by number; the one you pick is sent after it is read back |
+| "Priya's birthday is 3 March" | people notes; a birthday this week and what you know show up when that person messages |
+| "make lights out a shortcut that works without your name" | a phrase that runs even while CLOVE is asleep (exact phrase only, and only your voice) |
+
+**On its own:** a promise you say out loud ("I'll send the report tomorrow") gets one offer of a reminder. Two actions you
+do together on three different days are offered as a shortcut. A calendar block named like deep work is offered as a
+focus session for its length; during a meeting messages are held for one summary after; five minutes before a meeting
+you get a short prep (what, where, what memory has on it, related to-dos). Messages from muted apps are summarised once
+a day (19:00 by default: "digest at 8pm" changes it). When you step away mid-job, Telegram gets what is still running
+and each result. Reply speed is now measured for the Qwen and Hybrid brains too, and background jobs show on Clove
+Notch while they run (after the notch is rebuilt).
+
+## The roadmap round: hands-free and private
+
+| Say | What happens |
+|---|---|
+| "wake up" (in any sentence) | wakes a muted CLOVE; she also does anything else the sentence asked. Also "Clove, unmute", "start listening". Read on this PC, in your voice |
+| "mute" (on its own) | mutes CLOVE: "mute", "Clove, mute", "mute yourself". "Don't mute", "mute the tab" and "mute the volume" are not it |
+| "what did you pick up while I was muted?" | a recap by topic of what you said while she was muted. Today shows the same, with Clear |
+| "learn the word Jellyfin", "when you hear Clowe I mean Clove" | your own words: names she should spell right, and fixes for what she keeps mishearing (applied at once) |
+| (every morning) | the first time you're at the PC after your morning time: calendar, reminders, what's due, weather, what came in overnight. "Morning briefing at 7:30", "weather for Pune" |
+| "what's this error?" / "what does this page say?" | the focused Chrome tab is read as text (exact and instant); other windows are looked at |
+| "git status", "what did I change today?", "commit this" | git runs locally; the commit message is written from the diff; push and pull requests are read back and need your yes |
+| "what did we talk about on Monday morning?" | what was said at a time, optionally about something |
+| "summarise this page in two minutes" | in numbered parts; "go deeper on part 2"; also a PDF or file |
+| "this is home" / "remind me to water the plants when I get home" | places are known by their Wi-Fi; the reminder comes when the PC joins it |
+| "how much did I spend this month?" | from payment and bank notifications on this PC: totals, top merchants, subscriptions renewing this week |
+| "make me ten cards on binary trees", "quiz me" | a practice coach with spaced repetition; progress on the Analytics page |
+| "are my backups ok?" | CLOVE's own memory is backed up daily (7 kept); projects with unpushed work and system snapshots are checked |
+| "what went to the cloud today?" / "go offline" | counts per service; offline mode: Qwen answers and nothing leaves the PC until "go online" |
+| "screen unknown callers" | a call from a number that isn't a contact is answered: who and why, then you decide ("I'll take over") |
+| "silence Instagram during focus" | focus then silences only the apps you chose (their sound and their messages) |
+| speak Hindi | the wake word works in Hindi ("क्लोव"), answers follow your language (or "language hindi"), Qwen speaks with a Hindi voice |
+
+Anton on Clove Notch: when Anton is unreachable or a service fails, a live activity says so until it is fixed (after the
+notch is rebuilt).
+
 ## Clove Notch (top of the screen)
 
 `notch/` is a fork of Coucou rebranded as CLOVE (its own name, mark, icon and sounds; see
@@ -339,6 +440,101 @@ its chat asks CLOVE itself (over `~/.local/state/clove/ctl.sock`), and CLOVE sho
 **Allow / Deny** (`notch.py`). If Clove Notch isn't running, CLOVE simply doesn't report there. Clove Notch's window
 is also CLOVE's: its **Assistant** pages show this folder's `ui/` (it reads the address from
 `$XDG_RUNTIME_DIR/clove.url`), and offer to start the `clove` service when CLOVE isn't running.
+
+
+## How you text (mystyle.py)
+
+CLOVE keeps your own recent messages, by person, in `~/.local/share/clove/mystyle.json` (this PC only). The friend
+persona and replies written as you copy that voice, never the facts in it. Fill it once from your exported chats:
+
+```bash
+.venv/bin/python mystyle.py --instagram ~/Downloads/instagram-export --ig-name "Your Name" \
+  --snapchat ~/Downloads/snapchat/json --snap-user your_username
+```
+
+It keeps learning: before replying in a WhatsApp chat it reads the chat (your lines there are added), and Instagram
+echoes of what you send are added too. Newest lines win. Lines with links, numbers, e-mail addresses, anything
+romantic or sexual, and slurs are never kept; swearing is used only with the person you swear with. Written as you,
+a reply still never flirts, promises, plans or answers anything that needs you: those are skipped and you're asked.
+
+## Looking after him, his days and his work
+
+All on this PC, each in its own file under `~/.local/share/clove` or `~/.local/state/clove`; things that run by
+themselves do so at most once a day and only when you're at the PC and free.
+
+| Say | What happens |
+|---|---|
+| "check in on me at 9:30 pm" / "I'm feeling 3 out of 5" | the daily mood check-in (`care.py`); a few low days in a row and CLOVE says so |
+| "wind down at 12:30" / "skip tonight" | the night wind-down: the day in three lines, a nudge to sleep, then Do Not Disturb until morning |
+| "remind me to call Mom every 3 days" / "Dev is a close friend" | family check-ins; close friends gone quiet for two weeks, on Sundays |
+| (Sunday evening) | the weekly review: what you shipped, who you talked to, your nights, your mood, RedClove, and what CLOVE learned (say "forget #N") |
+| (the evening before) | whose birthday is tomorrow, with a wish drafted in your voice |
+| "tell Arjun I'll push it tonight" | `draft_message`: written the way you text him, sent only on your yes |
+| "cancel that" / "send it now" | a reply written as you waits `reply_hold` seconds (60) first; a client or teacher gets a polished draft instead |
+| "what did I promise?" | `promises`: what you told people you'd do ("kal bhejta hu"), reminded the next morning |
+| "did chest today", "had paneer and two roti" | workouts, food and a rough protein count |
+| "my charger is in the blue bag" / "where's my charger?" | lost items |
+| "Claude Pro is due on the 27th every month" | bills: a heads-up three days before (CLOVE never pays) |
+| "Dharamshala trip 20 to 24 Dec", "bus seat 14" | trips: bookings, notes and a packing list |
+| "paste the link I copied an hour ago" | clipboard history (a day; codes, keys and passwords are never kept) |
+| "how much screen time today?" / "limit Instagram to an hour" | screen time by app and site, one line at 22:30 |
+| "commute mode on" | only what matters is spoken |
+| "DBMS exam on 2 Dec: ER, normalisation, SQL" / "make a revision plan" | exams and a revision plan; "study for 50 minutes" plays your focus playlist |
+| "DBMS on Wednesday 10 to 11 in LT-3" / "today we did BCNF" | your timetable (a nudge 10 minutes before) and class notes |
+| "I want to learn Rust" | the learning list: one short resource a day |
+| "interview me on OS" / "viva on DBMS" / "Japanese drill" | spoken practice that starts where you got stuck last time |
+| "read this page to me" / "continue" | read aloud, a part at a time |
+| "add Sharma Sweets as a lead" / "Arjun paid 2k for hosting" | RedClove leads (and maybe-leads noticed in messages) and the money tally |
+| (morning) / "anything on GitHub?" | stars, issues, failing CI and PRs waiting on you (gh, read only) |
+| "what came out of the call?" | decisions and your action items, added to your to-dos |
+| "portfolio entry for redclove" | a draft in `~/Documents/CLOVE/portfolio-drafts.md` for you to edit |
+| (Saturday) | hackathons and GDG events near Delhi; a deadline goes on your calendar only if you say yes |
+| "what did Arjun say about equity?" | `search_chats` over your exported chats and the WhatsApp chats CLOVE has read |
+| "send this to my phone" | KDE Connect if the phone is paired, else your Telegram bot |
+| (a scam message) | called out when it's announced, and never auto-replied |
+| "save a snippet called my bio: …" / "clip that" / "type my bio" | snippets made while talking (`snippets.py`); clips of what was just said; typed into the box you're in |
+| "what's in work mode?" / "add play music to work mode" / "rename it deep work" | voice shortcuts shown and edited mid-conversation |
+| "make a tool that renames my screenshots by date" | `make_tool`: CLOVE writes a small script and asks; on your yes it test-runs it once, then it's yours by name (`use_tool`, and in shortcuts). Tools that delete, use sudo or touch keys are refused |
+| "start a project RedClove launch" / "add pricing page, due Friday: design, copy, build" / "copy is done" | projects with tasks and steps, progress, and due tasks in the morning briefing |
+
+Your chats are indexed once with `.venv/bin/python chatsearch.py --instagram <export> --ig-name "Your Name"
+--snapchat <json dir> --snap-user <you>`. Voice notes and the messages you send reach CLOVE through Clove Notch's
+WhatsApp link; PC health now covers heat and battery wear too, and the voice lock adds clearly-your turns now and then.
+
+## Instagram DMs (official API)
+
+Instagram's desktop notifications don't say who wrote. With Instagram's own API CLOVE gets every DM with the
+sender's name and @username, and can reply, with no browser and no password (`assistant/instagram.py`).
+
+1. In the Instagram app: Settings › Account type and tools › Switch to professional account › Creator (free).
+2. At developers.facebook.com: Create app › "Other" › Business › add the **Instagram** product ›
+   "API setup with Instagram login". Add your Instagram account (you're its admin, so no app review is needed)
+   and **Generate token**: that is `IG_ACCESS_TOKEN`. The app secret on the same page is `IG_APP_SECRET`.
+3. A public address for this PC's port 8790 (e.g. a Cloudflare tunnel hostname pointing at it).
+4. In the same page's **Configure webhooks**: Callback URL `https://<your hostname>/instagram`, Verify token =
+   your `IG_VERIFY_TOKEN`, then subscribe to **messages**.
+5. Put the three values in `assistant/.env` and restart CLOVE.
+
+Replies work within 24 hours of their last message. The token lasts 60 days; CLOVE renews it every few weeks.
+
+## If CLOVE won't start
+
+Look at `journalctl --user -u clove -n 30`. If it says `No module named 'dotenv'` (or another package), CLOVE's Python
+environment (`assistant/.venv`) has lost the Python it was built with. This happens when a version manager such as mise
+upgrades Python and moves its `latest` link: the packages stay in the environment, but it now starts under a Python
+that has none of them. `run.sh` notices and shows a notification instead of failing quietly.
+
+Fix, quick: point the environment back at the Python it was made with (the number is `version =` in `.venv/pyvenv.cfg`):
+
+```bash
+cd assistant/.venv
+ln -sfn ~/.local/share/mise/installs/python/3.14.7/bin/python3 bin/python3
+sed -i 's#installs/python/latest/bin#installs/python/3.14.7/bin#' pyvenv.cfg
+systemctl --user reset-failed clove; systemctl --user start clove
+```
+
+Fix, lasting: rebuild it with a Python you will keep (`python3.14 -m venv .venv && .venv/bin/pip install -r requirements.txt`),
+or tell mise to keep that version (`mise use python@3.14`).
 
 ## Code map
 
@@ -367,4 +563,18 @@ is also CLOVE's: its **Assistant** pages show this folder's `ui/` (it reads the 
 | `screen.py`, `helpers/screenshot_portal.py` | screenshot via the desktop portal, Gemini vision (describe / locate) |
 | `pointer.py` | the on-screen cursor overlay |
 | `llm.py` | hedged Gemini calls (best model first, next one if it is slow or busy) |
+| `analytics.py`, `adapt.py`, `insights.py` | what is measured, what CLOVE adapts from it, and the Analytics page's snapshot |
+| `shortcuts.py`, `predict.py`, `interaction.py` | voice shortcuts, habits offered at their usual time, and how CLOVE talks to you (and when) |
+| `voicegate.py`, `voicegate_bg.npz` | only his voice and no music reach a brain; the voiceprint and the background voices |
+| `health.py`, `briefing.py`, `undo.py` | disk and memory warnings with a cleanup plan; "what did I miss"; undoing the last action |
+| `calwatch.py`, `commitments.py`, `people.py`, `replies.py` | calendar-driven focus, meeting holds and prep; promises noticed; notes on people; reply drafts |
+| `unmute.py`, `morning.py`, `screenhelp.py`, `gitvoice.py` | unmute by voice; the morning briefing; reading the screen; git by voice |
+| `autoreply.py`, `mystyle.py` | replying to messages for you (as CLOVE or as you); how you text, kept by person and still learning |
+| `care.py`, `promises.py`, `lifelog.py`, `screentime.py` | moods, wind-down, people, the weekly review; promises; small logs, bills, trips, clipboard; screen time |
+| `study.py`, `work.py` | exams, timetable, learning, practice, read aloud; RedClove leads and money, GitHub, meetings, portfolio, events |
+| `scamguard.py`, `chatsearch.py`, `handoff.py`, `voicenotes.py` | scam warnings; searching his chats; to his phone; voice notes written out |
+| `snippets.py`, `usertools.py`, `projects.py` | snippets and clips; tools CLOVE writes for him; projects, tasks and steps |
+| `summaries.py`, `places.py`, `expenses.py`, `coach.py` | spoken summaries; place reminders; spending; the practice coach |
+| `backups.py`, `privacy.py`, `servers.py` | daily backups and what isn't backed up; cloud use and offline mode; Anton on the notch |
+| `research.py`, `localdebug.py` | live lookups and watched topics; running and reading failing commands, logs and stack traces |
 | `ui.py`, `ui/`, `dashboard.py` | the command-centre window (local websocket, per-run token) and its live data: telemetry, service checks, workspace, settings, window control |

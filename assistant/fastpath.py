@@ -1,6 +1,7 @@
 """Instant, deterministic handling of the most common commands, used by the Qwen brain.
 A 27B model on this GPU takes seconds per reply; these patterns can't misroute and answer immediately.
 Anything that doesn't match exactly goes to the model as usual. handle() returns the spoken reply, or None."""
+import asyncio
 import json
 import logging
 import re
@@ -69,6 +70,9 @@ C_BACK = re.compile(rf"^{_P}(?:you take over|carry on|go ahead|continue(?: the c
 B_KEY = re.compile(rf"^{_P}press (?:the )?(?P<k>enter|escape|tab|backspace|space)(?: key)?[.!?]*$", re.I)
 OPENCODE = re.compile(rf"^{_P}(?:use |ask |tell |let |get )?open ?code(?: to| and)? (?P<task>.{{6,}}?)[.!?]*$|"
                       rf"^{_P}(?P<task2>(?:code|build|write|create|fix|refactor|make|add).{{6,}}?) (?:with|using|in|on) (?:open ?code|qwen)[.!?]*$", re.I)
+WEB_APPS = {"instagram", "instagram inbox", "instagram messages", "instagram dms", "youtube", "gmail", "whatsapp", "github", "notion",
+            "linkedin", "twitter", "x", "chatgpt", "claude", "spotify", "discord", "telegram", "amazon", "flipkart", "google drive",
+            "drive", "google docs", "google calendar", "calendar", "google meet", "meet", "leetcode"}
 APPS = set(desktop.APP_ALIASES) | {"nautilus", "gnome-terminal", "ptyxis"}
 
 
@@ -186,8 +190,66 @@ async def _call_cmds(j, t: str) -> str | None:
 
 
 async def handle(j, text: str) -> str | None:
+    """An instant command (code, no model), or None when the model has to handle the request."""
+    import analytics
+    j.learning_skip = False
+    out = await _handle(j, text)
+    if out is not None:
+        analytics.record("fast", "learned" if getattr(j, "learning_skip", False) else "builtin")
+    return out
+
+
+async def _shortcuts(j, t: str) -> str | None:
+    """One of his own voice shortcuts (shortcuts.py): its whole sequence of steps."""
+    import shortcuts
+    sc = shortcuts.store.match(t)
+    if not sc:
+        return None
+    log.info("voice shortcut: %r -> %d steps", sc["phrase"], len(sc["steps"]))
+    return _say(j, await shortcuts.store.run(j, sc))
+
+
+MUTE_SELF = re.compile(rf"^{_P}(?:(?:mute|silence) (?:yourself|your ?self|your (?:mic|microphone)|the (?:mic|microphone))|"
+                       rf"stop listening(?: to me)?|(?:turn|switch) off (?:your|the) (?:mic|microphone))(?: now| please| for now)?[.!]*$", re.I)
+UNDO = re.compile(rf"^{_P}(?:undo(?: that| it| the last (?:one|thing))?|take that back|revert that)[.!]*$", re.I)
+V_LEARN = re.compile(rf"^{_P}(?:learn|remember|record|train on) my voice[.!]*$", re.I)
+V_ME = re.compile(rf"^{_P}(?:that|it) was me[.!]*$", re.I)
+V_OFF = re.compile(rf"^{_P}(?:stop checking my voice|listen to (?:everyone|anyone|everybody)|turn off (?:the )?voice (?:check|lock))[.!]*$", re.I)
+V_ON = re.compile(rf"^{_P}(?:only listen to me|listen only to me|turn on (?:the )?voice (?:check|lock))[.!]*$", re.I)
+
+
+async def _voice_cmds(j, t: str) -> str | None:
+    """Muting itself by voice, and the voice lock (voicegate.py)."""
+    import interaction
+    import voicegate
+    if MUTE_SELF.match(t):
+        reply = interaction.adorn("Muted, sir.")
+        j.caption("clove", reply, new=True)
+        j.say(reply)                                     # said even when quick confirmations are off: he asked for it
+        a = getattr(j, "a", j)
+        asyncio.create_task(a.mute_after_speaking())
+        return reply
+    if UNDO.match(t):
+        import undo
+        return _say(j, await undo.undo_last(j))
+    if V_LEARN.match(t):
+        return _say(j, voicegate.gate.start_enrolment())
+    if V_ME.match(t):
+        return _say(j, voicegate.gate.add_last_rejected())
+    if V_OFF.match(t):
+        return _say(j, voicegate.gate.set_enabled(False))
+    if V_ON.match(t):
+        return _say(j, voicegate.gate.set_enabled(True))
+    return None
+
+
+async def _handle(j, text: str) -> str | None:
     t = text.strip()
+    if quick := await _voice_cmds(j, t):
+        return quick
     if quick := await _call_cmds(j, t):
+        return quick
+    if quick := await _shortcuts(j, t):
         return quick
     if quick := await _memory_cmds(j, t):
         return quick
@@ -277,6 +339,10 @@ async def handle(j, text: str) -> str | None:
         if best:
             out = await _tool(j, "open_bookmark", {"query": best})
             return _say(j, f"Opening {_spoken(what)}, sir." if out.startswith("opened") else None)
+        if what in WEB_APPS or what.replace("'s", "") in WEB_APPS:                  # "open Instagram": the website, no screen-hunting
+            out = await _tool(j, "open_app", {"name": what})
+            if not out.startswith(("error", "no app")):
+                return _say(j, f"Opening {what.title()}, sir.")
     if DICTATE_ON.match(t):
         return _say(j, (await _tool(j, "dictate", {"action": "start"})).split(".")[0] + ", sir.")
     if m := FOCUS_ON.match(t):
@@ -353,9 +419,14 @@ async def _tool(j, name: str, args: dict) -> str:
 
 
 def _say(j, reply: str | None) -> str | None:
+    """The instant reply, in the way he asked to be addressed, spoken, only shown or silent (interaction.py)."""
+    import interaction
     if reply:
-        j.caption("clove", reply, new=True)
-        j.say(reply)
+        reply = interaction.adorn(reply)
+        if not interaction.silent(reply):
+            j.caption("clove", reply, new=True)
+            if interaction.speaks(reply):
+                j.say(reply)
     return reply
 
 

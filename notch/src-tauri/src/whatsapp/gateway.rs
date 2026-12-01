@@ -94,6 +94,8 @@ fn parse_gowa(json: &Value, me: Option<&str>) -> WebhookEvent {
     let mut m = Message::new(&id, &chat, &from, &body, rfc3339_ms(p.get("timestamp").and_then(Value::as_str)).unwrap_or_else(now_ms));
     m.sender_name = text(p.get("sender_display_name")).or_else(|| text(p.get("from_name"))).unwrap_or_default();
     m.media = gowa_media(p);
+    // CLOVE fork: a voice note's file ("statics/media/1.ogg", or {"url"/"path": ...} in newer GOWA), to transcribe.
+    m.audio = p.get("audio").and_then(|a| text(Some(a)).or_else(|| text(a.get("path"))).or_else(|| text(a.get("url"))));
     m.from_me = p.get("is_from_me").and_then(Value::as_bool).unwrap_or(false);
     m.mentions_me = model::is_group(&chat) && model::text_mentions(&body, mine.as_deref());
     WebhookEvent::Message(m)
@@ -625,6 +627,9 @@ mod tests {
         let m = message(Kind::Gowa, GOWA_IMAGE, None);
         assert_eq!((&m.media, m.text.as_str(), m.from_me), (&Media::Image, "Check this out!", false));
         assert_eq!(message(Kind::Gowa, GOWA_AUDIO, None).media, Media::Voice { seconds: None });
+        assert_eq!(message(Kind::Gowa, GOWA_AUDIO, None).audio.as_deref(), Some("statics/media/1.ogg"), "CLOVE gets the file");
+        let newer = GOWA_AUDIO.replace(r#""audio":"statics/media/1.ogg""#, r#""audio":{"path":"statics/media/2.ogg"}"#);
+        assert_eq!(message(Kind::Gowa, &newer, None).audio.as_deref(), Some("statics/media/2.ogg"));
         assert_eq!(parse_webhook(Kind::Gowa, GOWA_ACK.as_bytes(), None), Some(WebhookEvent::Ignored));
         assert_eq!(parse_webhook(Kind::Gowa, b"nope", None), None);
         let m = message(Kind::Gowa, GOWA_GROUP_MENTION, None);

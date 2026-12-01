@@ -6,12 +6,13 @@ const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const token = params.get('t');
 const EMBED = params.get('embed') === '1' && window.parent !== window;
-const VIEWS = ['chat', 'activity', 'systems', 'prefs'];
+const VIEWS = ['today', 'chat', 'activity', 'systems', 'prefs', 'analytics'];     // Ctrl+1..6 follow this order
 const S = {
   conn: false, state: 'offline', mic: 0, out: 0, tasks: 0, muted: false,
   engine: null, info: null, prefs: {}, services: [], svcChecked: 0, tel: null, ws: null,
   plan: null, acts: new Map(), cur: {}, last: { you: null, clove: null }, events: [], unread: 0,
-  overview: null, route: null, view: 'chat', lastSend: { text: '', t: 0 }, since: 0, shown: true,
+  overview: null, route: null, view: 'today', lastSend: { text: '', t: 0 }, since: 0, shown: true,
+  insights: null, days: 7,
 };
 let ws, failures = 0;
 
@@ -238,7 +239,7 @@ function caption(m) {
       el.raw = ''; feed.appendChild(el); S.cur[who] = el;
       if (who === 'you') S.cur.clove = null;                // his new words start a new exchange
     }
-    el.raw += m.text;
+    el.raw = m.replace ? m.text : el.raw + m.text;      // replace: a better transcript of his last turn
     const body = el.querySelector('.said');
     if (who === 'you') body.textContent = el.raw; else body.innerHTML = md(el.raw);
     S.last[who] = { text: el.raw, ts: m.ts };
@@ -540,7 +541,8 @@ function renderSettings() {
   const i = S.info;
   if (!i) { drawn.delete($('settings')); $('settings').innerHTML = `<div class="card quiet">${S.conn ? 'Loading…' : 'Not connected to CLOVE: preferences show once it is running.'}</div>`; return; }
   const p = i.prefs || {}, e = S.engine || { brains: {} };
-  if (!changed($('settings'), JSON.stringify([i, S.engine && { ...S.engine, switching: null }, S.muted, S.route?.label, document.body.classList.contains('compact')]))) { renderBrains(); return; }
+  if (!changed($('settings'), JSON.stringify([i, S.engine && { ...S.engine, switching: null }, S.muted, S.route?.label, document.body.classList.contains('compact'),
+                                              S.insights?.settings, S.insights?.preferences, S.insights?.voice]))) { renderBrains(); return; }
   const machines = Object.entries(i.machines || {});
   const voice = i.voice || 'clove';
   $('settings').innerHTML = `
@@ -558,7 +560,14 @@ function renderSettings() {
     <div class="row"><div class="lab">Wake word<small>Nothing goes to a brain until you say "${esc((i.wake_names || []).join('" or "'))}". Off: CLOVE always listens.</small></div>${sw('wake', p.wake, 'Wake word')}</div>
     <div class="row"><div class="lab">Microphone<small>${S.route ? esc(S.route.label) : 'Device unknown'}</small></div>${sw('mic', !S.muted, 'Microphone')}</div>
     <div class="row"><div class="lab">Chimes<small>Short sounds when CLOVE hears you and when jobs finish.</small></div>${sw('earcons', p.earcons, 'Chimes')}</div>
+    <div class="row"><div class="lab">Read out new messages<small>When WhatsApp, Instagram, X, LinkedIn and the like notify you, CLOVE says who wrote and offers to reply. Not during dictation, focus or a call.</small></div>${sw('announce', p.announce !== false, 'Read out new messages')}</div>
+    <div class="row"><div class="lab">Send messages to Telegram when I'm away<small>While the screen is locked, or nothing has moved for a while, new messages also go to your Telegram bot. Needs a Telegram bot of its own (CLOVE_TELEGRAM_BOT_TOKEN) and TELEGRAM_CHAT_ID.</small></div>${sw('forward', p.forward !== false, 'Send messages to Telegram when away')}</div>
+    <div class="row"><div class="lab">Reply to messages for me<small>WhatsApp only, never in groups: CLOVE answers new messages briefly as your assistant, says you'll get back to them, and tells you what it sent. It never shares your details or agrees to anything, skips codes, money and companies, and replies to each person at most once every 30 minutes.</small></div>${sw('autoreply', !!p.autoreply, 'Reply to messages for me')}</div>
+    <div class="row"><div class="lab">Answer my calls<small>When a call rings on WhatsApp Web, or on your phone while it is connected to this PC over Bluetooth, CLOVE picks up as your assistant, takes a message and keeps talking if they want to. Never money, codes or promises. You hear both sides live, and get a summary on Telegram afterwards (CLOVE's own bot).</small></div>${sw('answercalls', !!p.answercalls, 'Answer my calls')}</div>
+    <div class="row"><div class="lab">Talk to callers in Hindi<small>On calls CLOVE speaks natural, everyday Hindi (Hinglish is fine), and switches to English only if the caller does.</small></div>${sw('callhindi', !!p.callhindi, 'Talk to callers in Hindi')}</div>
+    <div class="row"><div class="lab">Mind the music<small>While music or a video plays, CLOVE wakes only to "Clove, …" said clearly, and falls asleep sooner, so songs aren't taken for you.</small></div>${sw('musicaware', p.musicaware !== false, 'Mind the music')}</div>
   </div>
+  ${talkSettings()}
   <div class="label">Window</div><div class="card">
     ${EMBED ? '' : `<div class="row"><div class="lab">Compact companion<small>A small floating window in the bottom-right corner (Ctrl+J). Remembered at the next start.</small></div>${sw('compact', document.body.classList.contains('compact'), 'Compact companion')}</div>
     <div class="row"><div class="lab">Keep on every workspace<small>In compact mode, pin the window so it follows you across Hyprland workspaces.</small></div>${sw('pin', p.pin, 'Keep on every workspace')}</div>`}
@@ -576,7 +585,7 @@ function renderSettings() {
   </div>
   <div class="label">Shortcuts</div><div class="card">
     ${[['Ctrl K', 'Command palette'], ...(EMBED ? [] : [['Ctrl J', 'Compact companion or full window']]), ['Ctrl M', 'Microphone on or off'], ['Esc', 'Stop speaking'],
-       ['Ctrl /', 'Focus the message box'], ['Alt B', 'Next brain'], ['Ctrl 1–4', 'Conversation, Activity, Systems, Preferences']]
+       ['Ctrl /', 'Focus the message box'], ['Alt B', 'Next brain'], ['Ctrl 1–6', 'Today, Conversation, Activity, Systems, Preferences, Analytics']]
       .map(([k, d]) => `<div class="row"><div class="lab">${d}</div><kbd>${k}</kbd></div>`).join('')}
   </div>
   <div class="card quiet">CLOVE ${esc(i.version || '')} · starts with your session (systemd user service <span class="mono">clove</span>), see README › Starting with your session.</div>`;
@@ -593,10 +602,184 @@ $('settings').addEventListener('click', e => {
   }
   const v = e.target.closest('[data-voice]');
   if (v && send({ type: 'engine', value: 'voice:' + v.dataset.voice })) v.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === v));
+  if (talkClick(e)) return;
   if (e.target.id === 'ws-save') send({ type: 'setting', key: 'workspace', value: $('ws-path').value });
   if (e.target.id === 'ws-clear') { $('ws-path').value = ''; send({ type: 'setting', key: 'workspace', value: '' }); }
 });
 function applyMotion() { document.body.classList.toggle('reduce', !!S.prefs.reduce); wake(); }
+
+// ---------- how CLOVE talks to you (interaction.py) ----------
+function requestInsights() { send({ type: 'insights', days: S.days }); }
+const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+function isw(key, on, label) { return `<button class="switch" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-iasw="${key}"></button>`; }
+function chipList(key, items, none) {
+  return `<div class="chips">${items.length ? items.map(x => `<span class="chip">${esc(x)}<button data-ia-rm="${key}" data-v="${esc(x)}" aria-label="Remove ${esc(x)}">×</button></span>`).join('')
+    : `<span class="quiet">${none}</span>`}</div>
+    <div class="addrow"><input class="field" id="ia-${key}" placeholder="Add…" aria-label="Add to ${key}" data-enter="ia-add-${key}"><button class="btn" id="ia-add-${key}" data-ia-add="${key}">Add</button></div>`;
+}
+function talkSettings() {
+  const I = S.insights?.settings;
+  if (!I) return `<div class="label">How CLOVE talks to you</div><div class="card quiet">${S.conn ? 'Loading…' : 'Shown once CLOVE is running.'}</div>`;
+  const prefs = S.insights.preferences || [];
+  return `<div class="label">How CLOVE talks to you</div><div class="card">
+    <div class="row"><div class="lab">Answers<small>Brief: one short sentence. Detailed: it explains its reasons.</small></div>
+      <div class="seg" role="group" aria-label="Answer style">${['brief', 'normal', 'detailed'].map(k => `<button data-ia="style" data-v="${k}" class="${I.style === k ? 'on' : ''}">${cap(k)}</button>`).join('')}</div></div>
+    <div class="row"><div class="lab">What it calls you<small>Empty: no name or title at all.</small></div>
+      <input class="field small" id="ia-address" value="${esc(I.address)}" maxlength="24" aria-label="What CLOVE calls you" data-enter="ia-address-save"><button class="btn" id="ia-address-save">Save</button></div>
+    <div class="row"><div class="lab">Language<small>Auto: it answers in Hindi when you speak Hindi or Hinglish, otherwise in English.</small></div>
+      <div class="seg" role="group" aria-label="Language">${['auto', 'hindi', 'english'].map(k => `<button data-ia="language" data-v="${k}" class="${I.language === k ? 'on' : ''}">${cap(k)}</button>`).join('')}</div></div>
+    <div class="row"><div class="lab">Waits through pauses<small>How long CLOVE waits after you stop talking before she answers. Patient: you can think mid-sentence without being cut off.</small></div>
+      <div class="seg" role="group" aria-label="Waits through pauses">${['quick', 'normal', 'patient'].map(k => `<button data-ia="turn_patience" data-v="${k}" class="${(I.turn_patience || 'normal') === k ? 'on' : ''}">${cap(k)}</button>`).join('')}</div></div>
+    <div class="row"><div class="lab">Quick confirmations<small>The "Done, sir" after a quick action: said aloud, only shown on screen, or left out.</small></div>
+      <div class="seg" role="group" aria-label="Confirmations">${['spoken', 'shown', 'silent'].map(k => `<button data-ia="acks" data-v="${k}" class="${I.acks === k ? 'on' : ''}">${cap(k)}</button>`).join('')}</div></div>
+    <div class="row"><div class="lab">Offers on its own<small>Suggests a routine at the time you usually start it, and reminds you once about a VIP's message you haven't answered.</small></div>${isw('proactive', I.proactive, 'Offers on its own')}</div>
+    <div class="row"><div class="lab">Start predicted routines for me<small>Instead of offering, it starts your morning plan, night log or weekly review at your usual time. Off by default.</small></div>${isw('autorun', I.autorun, 'Start predicted routines')}</div>
+  </div>
+  <div class="label">Your voice</div><div class="card">
+    ${voiceRows()}
+    <div class="row"><div class="lab">"Wake up" while muted<small>When muted, CLOVE still listens on this PC for "wake up" in any sentence, in your voice. Say just "mute" to mute her again.</small></div>${isw('voice_unmute', I.voice_unmute, 'Wake by voice')}</div>
+    <div class="row"><div class="lab">Speaker-aware microphone<small>CLOVE hears what your speakers play (videos, music, calls) and takes it out of what the microphone picks up, so it isn't taken for you. Nothing is recorded.</small></div>${isw('speaker_aware', I.speaker_aware, 'Speaker-aware microphone')}</div>
+    <div class="row"><div class="lab">Observe while muted<small>Muted looks and sounds muted, but CLOVE still hears you, learns from it and thinks of replies she never says. She does no tasks. Off: she hears nothing while muted.</small></div>${isw('observe_muted', I.observe_muted, 'Observe while muted')}</div>
+  </div>
+  <div class="label">Your morning</div><div class="card">
+    <div class="row"><div class="lab">Morning briefing<small>The first time you're at the PC after this time: calendar, what's due, weather, what came in overnight.</small></div>${isw('morning', I.morning, 'Morning briefing')}</div>
+    <div class="row"><div class="lab">Time<small>Empty: your usual morning-plan time, else 08:30.</small></div>
+      <div class="actions-right"><input class="field small" type="time" id="ia-morning" value="${esc(I.morning_at)}" aria-label="Morning briefing time"><button class="btn" id="ia-morning-save">Save</button></div></div>
+    <div class="row"><div class="lab">City for the weather</div>
+      <div class="actions-right"><input class="field small" id="ia-city" value="${esc(I.city)}" placeholder="Pune" aria-label="City" data-enter="ia-city-save"><button class="btn" id="ia-city-save">Save</button></div></div>
+  </div>
+  <div class="label">Notifications</div><div class="card">
+    <div class="row"><div class="lab">Quiet hours<small>Nothing is read out in this window; one summary follows when it ends. Only an urgent message from a VIP gets through.</small></div>
+      <div class="actions-right"><input class="field small" type="time" id="ia-qs" value="${esc(I.quiet_start)}" aria-label="Quiet hours start"><span class="quiet">to</span>
+      <input class="field small" type="time" id="ia-qe" value="${esc(I.quiet_end)}" aria-label="Quiet hours end"><button class="btn" id="ia-quiet-save">Save</button>
+      ${I.quiet_start || I.quiet_end ? '<button class="btn" id="ia-quiet-off">Off</button>' : ''}</div></div>
+    <div class="row"><div class="lab">VIPs<small>Their messages are always read out at once, even a second one within ten minutes.</small>${chipList('vip', I.vip, 'Nobody yet. Say "make Priya a VIP".')}</div></div>
+    <div class="row"><div class="lab">Muted<small>Apps or people CLOVE never reads out. They still show on Clove Notch.</small>${chipList('muted', I.muted, 'Nothing muted.')}</div></div>
+    <div class="row"><div class="lab">Urgent words<small>A message with one of these is read out at once.</small>${chipList('urgent_words', I.urgent_words, 'None.')}</div></div>
+    <div class="row"><div class="lab">Silence during focus<small>Empty: a focus session silences everything. With apps here, only these are silenced (their sound and their messages).</small>${chipList('focus_apps', I.focus_apps, 'Everything is silenced during focus.')}</div></div>
+    <div class="row"><div class="lab">Screen unknown callers<small>A call from a number that isn't in your contacts: CLOVE answers, asks who it is and why, and tells you. Say "I'll take over" to talk.</small></div>${sw('screencalls', !!(S.info?.prefs || {}).screencalls, 'Screen unknown callers')}</div>
+  </div>
+  <div class="label">What it knows about how you like things</div><div class="card">
+    <div class="row"><div class="lab">Your preferences<small>Told by you, or noticed in conversation. CLOVE follows them without being asked.</small>
+      <div class="chips">${prefs.length ? prefs.map(p => `<span class="chip" title="${p.source === 'told' ? 'you told me' : 'noticed'}"><b>${esc(p.key)}</b> ${esc(p.value)}<button data-pref-rm="${esc(p.key)}" aria-label="Forget ${esc(p.key)}">×</button></span>`).join('')
+        : '<span class="quiet">None yet. Say "I prefer Firefox for banking".</span>'}</div>
+      <div class="addrow"><input class="field small" id="pref-key" placeholder="Topic" aria-label="Preference topic" data-enter="pref-add"><input class="field" id="pref-val" placeholder="What you prefer" aria-label="Preference" data-enter="pref-add"><button class="btn" id="pref-add">Add</button></div></div></div>
+  </div>`;
+}
+function voiceRows() {
+  const v = S.insights?.voice || {};
+  const learn = `<button class="btn" data-voice-op="learn">${v.learned ? 'Learn it again' : 'Learn my voice'}</button>`;
+  if (v.enrolling) return `<div class="row"><div class="lab">Learning your voice…<small>Talk normally for about twenty seconds, alone and with no music playing. Nothing you say meanwhile is answered.</small></div></div>`;
+  return `<div class="row"><div class="lab">Only listen to me<small>${v.learned ? `CLOVE knows your voice (${v.samples} samples) and ignores other voices: the TV, other people, singers. If it ever ignores you, say "that was me".`
+      : 'CLOVE doesn\'t know your voice yet, so it listens to anyone. Music playing on your speakers is filtered either way.'}</small></div>
+      ${v.learned ? isw('voice', v.enabled, 'Only listen to me').replace('data-iasw="voice"', 'data-voice-sw') : learn}</div>
+    ${v.learned ? `<div class="row"><div class="lab">Voiceprint<small>Kept only on this PC.</small></div><div class="actions-right">${learn}<button class="btn small danger" data-voice-op="forget">Forget</button></div></div>` : ''}`;
+}
+function talkClick(e) {
+  const t = e.target, tx = (k, op, key, value) => send({ type: k, op, key, value });
+  const vop = t.closest('[data-voice-op]');
+  if (vop) { tx('voice', vop.dataset.voiceOp); return true; }
+  const vsw = t.closest('[data-voice-sw]');
+  if (vsw) { const v = vsw.getAttribute('aria-checked') !== 'true'; vsw.setAttribute('aria-checked', v); tx('voice', v ? 'on' : 'off'); return true; }
+  const sw = t.closest('[data-iasw]');
+  if (sw) { const v = sw.getAttribute('aria-checked') !== 'true'; sw.setAttribute('aria-checked', v); tx('interaction', 'set', sw.dataset.iasw, v ? 'on' : 'off'); return true; }
+  const seg = t.closest('[data-ia]');
+  if (seg) { seg.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === seg)); tx('interaction', 'set', seg.dataset.ia, seg.dataset.v); return true; }
+  if (t.id === 'ia-address-save') { tx('interaction', 'set', 'address', $('ia-address').value.trim() || 'none'); toast('Saved.'); return true; }
+  if (t.id === 'ia-quiet-save') { const a = $('ia-qs').value, b = $('ia-qe').value; if (a && b) tx('interaction', 'set', 'quiet_hours', `${a} to ${b}`); else toast('Set both times.', 'warn'); return true; }
+  if (t.id === 'ia-quiet-off') { tx('interaction', 'set', 'quiet_hours', 'off'); return true; }
+  if (t.id === 'ia-morning-save') { tx('interaction', 'set', 'morning_at', $('ia-morning').value || 'off'); toast('Saved.'); return true; }
+  if (t.id === 'ia-city-save') { tx('interaction', 'set', 'city', $('ia-city').value.trim()); toast('Saved.'); return true; }
+  const add = t.closest('[data-ia-add]');
+  if (add) { const key = add.dataset.iaAdd, inp = $('ia-' + key); if (inp.value.trim()) { tx('interaction', 'add', key, inp.value.trim()); inp.value = ''; } return true; }
+  const rm = t.closest('[data-ia-rm]');
+  if (rm) { tx('interaction', 'remove', rm.dataset.iaRm, rm.dataset.v); return true; }
+  if (t.id === 'pref-add') { const k = $('pref-key').value.trim(), v = $('pref-val').value.trim(); if (k && v) { tx('pref', 'set', k, v); $('pref-key').value = $('pref-val').value = ''; } else toast('Give a topic and what you prefer.', 'warn'); return true; }
+  const pr = t.closest('[data-pref-rm]');
+  if (pr) { tx('pref', 'remove', pr.dataset.prefRm, ''); return true; }
+  return false;
+}
+document.addEventListener('keydown', e => {                      // Enter in a field presses its button
+  if (e.key !== 'Enter' || !e.target.dataset?.enter) return;
+  e.preventDefault(); $(e.target.dataset.enter)?.click();
+});
+
+// ---------- analytics ----------
+let analyticsTimer = null;
+function renderAnalytics() {
+  clearInterval(analyticsTimer);
+  if (S.view === 'analytics') analyticsTimer = setInterval(() => S.view === 'analytics' && S.shown && requestInsights(), 30000);
+  document.querySelectorAll('#an-range [data-days]').forEach(b => b.classList.toggle('on', +b.dataset.days === S.days));
+  const el = $('an-body'), d = S.insights;
+  if (!d) { setHTML(el, `<div class="card quiet">${S.conn ? 'Loading…' : 'Not connected to CLOVE: analytics show once it is running.'}</div>`); return; }
+  const a = d.analytics, L = a.latency, sec = ms => ms ? (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s' : '—';
+  const stat = (v, l, sub = '', cls = '') => `<div class="stat ${cls}"><b>${v}</b><span>${esc(l)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
+  const maxDay = Math.max(1, ...a.per_day.map(x => x.tools)), maxHr = Math.max(1, ...a.hours);
+  const lab = (i, n) => n <= 8 || i % Math.ceil(n / 7) === 0;
+  const days = a.per_day.map((x, i) => `<div class="an-bar" title="${esc(x.day)}: ${x.tools} actions, ${x.fails} failed"><i style="height:${Math.max(2, x.tools / maxDay * 100)}%"><u style="height:${x.tools ? x.fails / x.tools * 100 : 0}%"></u></i><span>${lab(i, a.per_day.length) ? esc(x.day.slice(5)) : ''}</span></div>`).join('');
+  const hrs = a.hours.map((n, h) => `<div class="an-bar" title="${String(h).padStart(2, '0')}:00, ${n} actions"><i style="height:${Math.max(2, n / maxHr * 100)}%"></i><span>${h % 3 === 0 ? h : ''}</span></div>`).join('');
+  const tools = a.top_tools.length ? `<table class="tbl"><tr><th>Action</th><th class="n">Times</th><th>Worked</th><th class="n">Takes</th></tr>${a.top_tools.map(t =>
+    `<tr><td>${esc(t.name.replace(/_/g, ' '))}</td><td class="n">${t.calls}</td><td><span class="meter"><i class="${t.rate < 60 ? 'crit' : t.rate < 85 ? 'hot' : ''}" style="width:${t.rate}%"></i></span>${t.rate}%</td><td class="n">${sec(t.avg_ms)}</td></tr>`).join('')}</table>` : '<div class="quiet">No actions in this period.</div>';
+  const notes = Object.entries(a.notices || {}).map(([k, v]) => `<span class="chip plain"><b>${v}</b> ${esc({ announced: 'read out', urgent: 'urgent', muted: 'muted', held: 'held back', nudge: 'reminded', offer: 'offers', autorun: 'started for you' }[k] || k)}</span>`).join('');
+  const Lr = d.learned, lines = [];
+  if (Lr.interrupt_share != null) lines.push(`You cut replies short on <b>${Lr.interrupt_share}%</b> of answers${Lr.shorter ? ', so CLOVE keeps them shorter' : ''}.`);
+  Lr.shaky.forEach(t => lines.push(`<b>${esc(t.name.replace(/_/g, ' '))}</b> worked only ${t.rate}% of ${t.calls} tries lately: CLOVE checks it and offers another way.`));
+  if (Lr.usual_music) lines.push(`For music you usually mean <b>${esc(Lr.usual_music)}</b>.`);
+  if (Lr.usual_apps.length) lines.push(`Apps you open most: <b>${Lr.usual_apps.map(esc).join(', ')}</b>.`);
+  if (Lr.favourites.length) lines.push(`Always ready for you: ${Lr.favourites.map(x => esc(x.replace(/_/g, ' '))).join(', ')}.`);
+  if (Lr.active_hours) lines.push(`You are mostly active ${String(Lr.active_hours[0]).padStart(2, '0')}:00 to ${String(Lr.active_hours[1] + 1).padStart(2, '0')}:00.`);
+  const H = d.habits, habits = H.habits.length ? H.habits.map(x => `<div class="row"><div class="lab">${esc(cap(x.what))}<small>Around ${esc(x.at)} on ${esc(x.daytype)}s · seen on ${x.hits} days · ${Math.round(x.confidence * 100)}% sure</small></div>
+    <button class="switch" role="switch" aria-checked="${!x.muted}" aria-label="Offer ${esc(x.what)}" data-habit="${esc(x.name)}"></button></div>`).join('') : '';
+  const learning = H.learning.length ? `<div class="quiet" style="margin-top:8px">Still learning: ${H.learning.map(x => `${esc(x.what)} (${x.seen}×)`).join(', ')}. A habit needs three days at about the same time.</div>` : '';
+  const sc = d.shortcuts.length ? d.shortcuts.map(x => `<div class="row"><div class="lab">“${esc(x.phrase)}”<small>${x.steps.map(esc).join(' → ')} · run ${x.runs}×</small></div>
+    <div class="actions-right"><button class="btn small" data-sc-run="${esc(x.phrase)}">Run</button><button class="btn small danger" data-sc-del="${esc(x.phrase)}">Delete</button></div></div>`).join('')
+    : '<div class="quiet">None yet. Do something, then say “make that a shortcut called work mode”. Or describe it: “when I say work mode, open VS Code and start a focus session”.</div>';
+  const watches = d.watches.length ? d.watches.map(w => `<div class="row"><div class="lab">${esc(w.topic)}<small>every ${w.every_min >= 120 ? Math.round(w.every_min / 60) + ' h' : w.every_min + ' min'}${w.changed ? ' · changed ' + ago(w.changed) : ' · no change yet'}${w.latest ? ' · ' + esc(w.latest.slice(0, 110)) : ''}</small></div>
+    <button class="btn small danger" data-watch-rm="${esc(w.topic)}">Stop</button></div>`).join('') : '<div class="quiet">Nothing watched. Say “keep an eye on the RTX 5090 price”.</div>';
+  const m = d.memory, errs = a.errors.length ? `<div class="label">Recent problems</div><div class="card">${a.errors.map(x => `<div class="row"><div class="lab">${esc(x.name)}<small class="mono">${esc(x.detail)} · ${ago(x.ts)}</small></div></div>`).join('')}</div>` : '';
+  setHTML(el, `
+  <div class="stats">
+    ${stat(a.tool_calls, 'Actions run', a.tool_rate == null ? '' : `${a.tool_rate}% worked`, a.tool_rate != null && a.tool_rate < 70 ? 'warn' : '')}
+    ${stat(L.n ? sec(L.p50) : '—', 'Typical reply start', L.n ? `slowest ${sec(L.p95)} · ${L.n} replies` : 'no replies measured yet')}
+    ${stat(a.interrupt_rate == null ? '—' : a.interrupt_rate + '%', 'Cut short by you', 'of answers')}
+    ${stat(a.instant, 'Instant commands', 'no model needed')}
+    ${stat(a.shortcuts, 'Shortcuts run')}
+    ${stat(a.lookups, 'Live lookups', a.debug_runs ? `${a.debug_runs} debug runs` : '')}
+  </div>
+  <div class="cols2"><div><div class="label">Actions per day</div><div class="card"><div class="an-bars">${days}</div><div class="quiet" style="margin-top:6px">Orange: actions. Red: the ones that failed.</div></div></div>
+    <div><div class="label">When you use it</div><div class="card"><div class="an-bars hours">${hrs}</div><div class="quiet" style="margin-top:6px">Actions by hour of the day.</div></div></div></div>
+  <div class="label">Most used actions</div><div class="card">${tools}</div>
+  <div class="label">Notifications</div><div class="card">${notes ? `<div class="chips">${notes}</div>` : '<div class="quiet">None handled in this period.</div>'}</div>
+  <div class="label">What CLOVE has learned</div><div class="card">${lines.length ? `<ul class="learned">${lines.map(x => `<li>${x}</li>`).join('')}</ul>` : '<div class="quiet">Nothing to report yet: it learns from how you use it.</div>'}</div>
+  <div class="label">Your habits</div><div class="card">${habits || '<div class="quiet">No routine found yet.</div>'}${learning}
+    <div class="quiet" style="margin-top:8px">${H.autorun ? 'Predicted routines start by themselves.' : 'CLOVE offers a predicted routine at its usual time.'} Change it in Preferences.</div></div>
+  <div class="label">Voice shortcuts</div><div class="card">${sc}</div>
+  <div class="label">Watching for you</div><div class="card">${watches}</div>
+  <div class="label">Privacy</div><div class="card">
+    <div class="row"><div class="lab">Nothing leaves this PC<small>Offline mode: Qwen answers on this PC; lookups, summaries, drafts, Telegram and cloud agents are refused until you turn it off.</small></div>
+      <button class="switch" role="switch" aria-checked="${!!d.privacy?.offline}" aria-label="Offline mode" data-offline></button></div>
+    <div class="chips" style="margin-top:6px">${(d.privacy?.today || []).length ? d.privacy.today.map(x => `<span class="chip plain"><b>${x.count}</b> ${esc(x.service)}</span>`).join('') : '<span class="quiet">Nothing has gone to a cloud service today.</span>'}</div>
+  </div>
+  <div class="cols2">
+    <div><div class="label">Practice</div><div class="card">${d.practice?.cards ? `<div class="chips"><span class="chip plain"><b>${d.practice.cards}</b> cards</span><span class="chip plain"><b>${d.practice.learned}</b> learned</span><span class="chip plain"><b>${d.practice.due}</b> due now</span><span class="chip plain"><b>${d.practice.streak}</b>-day streak</span>${d.practice.right_week != null ? `<span class="chip plain"><b>${d.practice.right_week}%</b> right this week</span>` : ''}</div>` : '<div class="quiet">No cards yet. Say “make me ten cards on binary trees”, then “quiz me”.</div>'}</div></div>
+    <div><div class="label">Spending this month</div><div class="card"><div class="quiet">${esc(d.spending || '')}</div></div></div>
+  </div>
+  <div class="label">Backups</div><div class="card"><div class="quiet">${d.backups?.last ? `CLOVE's memory was backed up ${ago(d.backups.last)} (kept 7 days).` : 'No backup of CLOVE\'s memory yet: the first runs within the hour.'}
+    ${(d.backups?.unpushed || []).length ? ` Only on this PC: ${d.backups.unpushed.map(esc).join(', ')}.` : ' All your git projects are pushed.'}</div></div>
+  <div class="label">Memory</div><div class="card"><div class="chips"><span class="chip plain"><b>${m.notes}</b> notes</span><span class="chip plain"><b>${m.todos_open}</b> open to-dos</span><span class="chip plain"><b>${m.jobs}</b> finished jobs</span><span class="chip plain"><b>${m.preferences}</b> preferences</span><span class="chip plain"><b>${m.turns}</b> turns</span><span class="chip plain">${m.mb} MB</span></div></div>
+  ${errs}`);
+}
+$('v-analytics').addEventListener('click', e => {
+  const t = e.target, b = t.closest('[data-days]');
+  if (b) { S.days = +b.dataset.days; renderAnalytics(); requestInsights(); return; }
+  const sw = t.closest('[data-habit]');
+  if (sw) { const on = sw.getAttribute('aria-checked') !== 'true'; sw.setAttribute('aria-checked', on); send({ type: 'habit', op: on ? 'unmute' : 'mute', name: sw.dataset.habit }); return; }
+  const run = t.closest('[data-sc-run]'); if (run) { send({ type: 'shortcut', op: 'run', phrase: run.dataset.scRun }); toast(`Running “${run.dataset.scRun}”…`); return; }
+  const del = t.closest('[data-sc-del]'); if (del) { send({ type: 'shortcut', op: 'remove', phrase: del.dataset.scDel }); return; }
+  const w = t.closest('[data-watch-rm]'); if (w) send({ type: 'watch', op: 'remove', topic: w.dataset.watchRm });
+  const off = t.closest('[data-offline]');
+  if (off) { const on = off.getAttribute('aria-checked') !== 'true'; off.setAttribute('aria-checked', on); send({ type: 'interaction', op: 'set', key: 'offline', value: on ? 'on' : 'off' }); }
+});
 
 // ---------- systems: on-demand machine checks ----------
 function renderChecks() {
@@ -622,13 +805,15 @@ function addEvent(m) {
 
 // ---------- views & navigation ----------
 function show(view, fromParent) {
-  if (!VIEWS.includes(view)) view = 'chat';
+  if (!VIEWS.includes(view)) view = 'today';
   if (document.body.classList.contains('compact') && view !== 'chat') setCompact(false);
   S.view = view; store.set('view', view);
   document.querySelectorAll('.side [data-view]').forEach(b => { b.classList.toggle('on', b.dataset.view === view); b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false'); });
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + view));
+  if (view === 'today') { renderToday(); requestInsights(); }
   if (view === 'activity') { S.unread = 0; renderCount(); renderTimeline(); }
-  if (view === 'prefs') renderSettings();
+  if (view === 'prefs') { renderSettings(); requestInsights(); }
+  if (view === 'analytics') { renderAnalytics(); requestInsights(); }
   if (view === 'systems') renderChecks();
   if (EMBED && !fromParent) parent.postMessage({ type: 'clove:view', view }, '*');
   wake();
@@ -672,8 +857,8 @@ $('mic').onclick = () => setMuted(!S.muted);
 function commands() {
   const compact = document.body.classList.contains('compact');
   const c = [
-    ['Go', 'Conversation', () => show('chat'), 'Ctrl 1'], ['Go', 'Activity', () => show('activity'), 'Ctrl 2'],
-    ['Go', 'Systems', () => show('systems'), 'Ctrl 3'], ['Go', 'Preferences', () => show('prefs'), 'Ctrl 4'],
+    ['Go', 'Today', () => show('today'), 'Ctrl 1'], ['Go', 'Conversation', () => show('chat'), 'Ctrl 2'], ['Go', 'Activity', () => show('activity'), 'Ctrl 3'],
+    ['Go', 'Systems', () => show('systems'), 'Ctrl 4'], ['Go', 'Preferences', () => show('prefs'), 'Ctrl 5'], ['Go', 'Analytics', () => show('analytics'), 'Ctrl 6'],
     ...(EMBED ? [] : [['Window', compact ? 'Full window' : 'Compact companion', () => setCompact(!compact), 'Ctrl J']]),
     ['Input', 'Focus the message box', () => { show('chat'); input.focus(); }, 'Ctrl /'], ['Voice', S.muted ? 'Turn the microphone on' : 'Turn the microphone off', () => setMuted(!S.muted), 'Ctrl M'],
     ['Voice', 'Listen now', () => send({ type: 'wake' })], ['Voice', 'Stop listening (sleep)', () => send({ type: 'ctl', cmd: 'sleep' })],
@@ -717,7 +902,7 @@ document.addEventListener('keydown', e => {
   else if (mod && k === 'j' && !EMBED) { e.preventDefault(); setCompact(!document.body.classList.contains('compact')); }
   else if (mod && k === 'm') { e.preventDefault(); setMuted(!S.muted); }
   else if (mod && k === '/') { e.preventDefault(); show('chat'); input.focus(); }
-  else if (mod && /^[1-4]$/.test(k)) { e.preventDefault(); show(VIEWS[+k - 1]); }
+  else if (mod && /^[1-6]$/.test(k)) { e.preventDefault(); show(VIEWS[+k - 1]); }
   else if (e.altKey && k === 'b') {
     const order = ['gemini', 'hybrid', 'qwen'].filter(b => S.engine?.brains?.[b]?.ok);
     const next = order[(order.indexOf(S.engine?.active) + 1) % order.length]; if (next) send({ type: 'engine', value: next });
@@ -726,6 +911,79 @@ document.addEventListener('keydown', e => {
 
 // ---------- connection ----------
 function reset() { feed.textContent = ''; S.acts.clear(); S.cur = {}; S.last = { you: null, clove: null }; S.events = []; }
+
+// ---------- Today ----------
+// What needs a decision, what is running, what just happened, and the machine, on one page.
+function renderToday() {
+  if (S.view !== 'today') return;
+  $('today-sub').textContent = new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) + ' \u00b7 ' + hhmm();
+
+  const plan = S.plan && S.plan.approval === 'pending' ? S.plan : null;
+  const fresh = Date.now() / 1000 - 15 * 60;       // a warning from hours ago is not waiting for anyone
+  const notices = S.events.filter(e => (e.level === 'warn' || e.level === 'err') && e.ts > fresh).slice(-3).reverse();
+  const needs = $('today-needs'), count = (plan ? 1 : 0) + notices.length;
+  if (changed(needs, JSON.stringify([plan, notices.map(n => n.text)]))) {
+    needs.textContent = '';
+    if (plan) needs.appendChild(planCard(plan));
+    notices.forEach(n => needs.appendChild(h('div', 'nr', `<span class="dot ${n.level === 'err' ? 'down' : 'warn'}"></span><div class="nm"><div class="t"></div><div class="s">${hhmm(n.ts)}</div></div>`)));
+    notices.forEach((n, i) => needs.querySelectorAll('.nr .t')[i].textContent = n.text);
+    if (!count) needs.appendChild(h('p', 'none', 'Nothing is waiting for you. Anything that needs a decision shows up here, and at the top of the screen.'));
+  }
+  $('today-needs-n').textContent = count || '';
+
+  const run = $('today-run'), jobs = running();
+  const livePlan = S.plan && !plan && !(S.plan.steps || []).every(s => ['done', 'failed', 'skipped'].includes(s.status)) && S.plan.approval !== 'declined' ? S.plan : null;
+  if (changed(run, JSON.stringify([livePlan, jobsKey()]))) {
+    run.textContent = '';
+    if (livePlan) run.appendChild(planCard(livePlan));
+    jobs.forEach(a => run.appendChild(jobRow(a)));
+    if (!run.children.length) run.appendChild(h('p', 'none', 'Nothing is running.'));
+  }
+
+  const rows = [...[...S.acts.values()].map(a => ({ ts: a.updated || a.ts, st: a.state === 'running' ? 'live' : a.state === 'ok' ? 'ok' : 'down', a: a.label, b: a.detail || '' })),
+                ...S.events.map(e => ({ ts: e.ts, st: e.level === 'warn' ? 'warn' : e.level === 'err' ? 'down' : 'off', a: e.text, b: '' }))]
+    .sort((x, y) => y.ts - x.ts).slice(0, 6);
+  const rec = $('today-recent');
+  if (changed(rec, JSON.stringify(rows))) {
+    rec.textContent = '';
+    if (!rows.length) rec.appendChild(h('p', 'none', 'Nothing has happened yet this session.'));
+    for (const r of rows) {
+      const e = h('div', 'ev', `<span class="t">${hhmm(r.ts)}</span><span class="dot ${r.st}"></span><div class="x"><div class="a"></div><div class="b"></div></div>`);
+      e.querySelector('.a').textContent = r.a; e.querySelector('.b').textContent = r.b || 'No further detail.';
+      e.tabIndex = 0; e.onclick = () => e.classList.toggle('open');
+      e.onkeydown = k => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); e.classList.toggle('open'); } };
+      rec.appendChild(e);
+    }
+  }
+  renderTodayExtra();
+  setHTML($('today-pc'), S.tel ? metricsHTML(S.tel) : '<div class="quiet">Waiting for the first reading\u2026</div>');
+  setHTML($('today-svc'), svcHTML(S.services, false));
+}
+function renderTodayExtra() {
+  const x = S.insights?.today || {};
+  const rows = (id, secId, items, make) => {
+    const el = $(id), sec = $(secId), key = JSON.stringify(items);
+    sec.hidden = !items.length;
+    if (!changed(el, key)) return;
+    el.textContent = '';
+    items.forEach(it => { const r = h('div', 'ev', `<span class="t"></span><span class="dot off"></span><div class="x"><div class="a"></div><div class="b"></div></div>`); make(r, it); el.appendChild(r); });
+  };
+  const hm = at => at ? new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  rows('today-tomorrow', 'sec-tomorrow', x.tomorrow || [], (r, it) => { r.querySelector('.t').textContent = it.time || 'all day'; r.querySelector('.a').textContent = it.title; });
+  rows('today-learned', 'sec-learned', x.learned || [], (r, it) => { r.querySelector('.t').textContent = hm(it.at); r.querySelector('.a').textContent = it.text; r.querySelector('.b').textContent = it.kind; });
+  rows('today-muted', 'sec-muted', x.observed || [], (r, it) => { r.querySelector('.t').textContent = hm(it.at); r.querySelector('.a').textContent = it.heard; r.querySelector('.b').textContent = it.thought ? 'She would have said: ' + it.thought : ''; });
+}
+$('today-muted-clear').onclick = () => { send({ type: 'observed_clear' }); if (S.insights?.today) S.insights.today.observed = []; renderTodayExtra(); };
+$('today-ask').addEventListener('submit', e => {
+  e.preventDefault();
+  const box = $('today-in'), text = box.value.trim(); if (!text) return;
+  const draft = input.value;                                  // whatever he was typing in the conversation stays
+  input.value = text; submit();
+  const sent = !input.value; input.value = draft;
+  if (sent) { box.value = ''; show('chat'); }                 // sent: carry on in the conversation
+});
+setInterval(() => { if (S.view === 'today' && S.shown) renderToday(); }, 1000);
+
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws?t=${token}`);
   ws.onopen = () => { S.conn = true; failures = 0; S.since = Date.now() / 1000 - 1; if (S.muted) send({ type: 'mute', value: true }); renderState(); renderBrains(); };
@@ -745,6 +1003,7 @@ function connect() {
       case 'route': S.route = m; renderMic(); break;
       case 'notice': notice = m.text || ''; renderState(); addEvent(m); break;
       case 'toast': if (m.ts > S.since) toast(m.text, m.level); addEvent(m); break;
+      case 'muted': S.muted = !!m.value; store.set('muted', S.muted); renderMic(); break;   // muted from Clove Notch or a call
       case 'telemetry': S.tel = m; renderTelemetry(); break;
       case 'services': S.services = m.items; S.svcChecked = m.checked; renderServices(); break;
       case 'workspace': S.ws = m; renderWorkspace(); break;
@@ -759,6 +1018,7 @@ function connect() {
         if (!m.managed) try { m.mode === 'compact' ? resizeTo(380, 560) : resizeTo(1280, 800); } catch {}
         break;
       case 'overview': S.overview = m; if (S.view === 'systems') renderChecks(); break;
+      case 'insights': S.insights = m; if (S.view === 'today') renderToday(); if (S.view === 'analytics') renderAnalytics(); if (S.view === 'prefs') renderSettings(); break;
     }
   };
 }
@@ -768,7 +1028,10 @@ setInterval(freshness, 1000);
 document.querySelectorAll('.hero').forEach(el => backdrop(el.querySelector('canvas.backdrop'), el.dataset.color));
 presence($('presence'));
 requestAnimationFrame(() => stillMark($('logo'), 11, 0.35));
-S.muted = store.get('muted', false);
-show(params.get('view') || store.get('view', 'chat'), true);
+S.muted = false;                 // always listening when CLOVE starts: a mute lasts until it is undone or CLOVE restarts
+show(params.get('view') || store.get('view', 'today'), true);
 renderState(); renderMic(); renderTask(); renderJobs(); renderWorkspace(); renderSettings(); emptyState(); autoCompact();
 connect();
+
+// Inside Clove Notch: say the page loaded, so the notch stops retrying (it reloads an error page every 5 s).
+if (EMBED) parent.postMessage({ type: 'clove:ready' }, '*');

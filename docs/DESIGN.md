@@ -59,3 +59,14 @@ the window is shown; with "Reduce motion" or the system setting they are drawn o
 
 Say what happened and what to do next ("Not connected to CLOVE: the setting was not saved."). No exclamation marks,
 no "Oops", no invented numbers: anything unavailable says so.
+
+
+## Clove Notch (Orange)
+
+| Part | What it is |
+|---|---|
+| Caption | One sentence, 22px/650, under a gradient that starts as a thin edge of the state colour (`--accent`, `--warn` for an approval, `--ok` for a call) and falls to near-black in 60px. No box, no line. |
+| Frame | A 2px inset line and a soft inner glow along the whole screen edge, only for urgent approvals (amber), calls (green) and CLOVE in Chrome (orange). It pulses once every 2.6s. |
+| Label | The timer tag: `#ecebe6` paper, ink `#15130f`, a punched hole, hangs from a string and swings once. The only light object on screen. |
+| Listening | One small line at the top: a dot in the state colour, "Listening", what CLOVE hears. |
+| Buttons | Text buttons, 36px, round; the primary action is solid `--accent`. |

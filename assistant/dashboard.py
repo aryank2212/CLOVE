@@ -18,7 +18,7 @@ import config
 
 log = logging.getLogger("clove.dashboard")
 PREFS = config.STATE_DIR / "ui.json"
-DEFAULT_PREFS = {"wake": config.WAKE_WORD, "earcons": config.EARCONS, "compact": False, "pin": True, "reduce": False,
+DEFAULT_PREFS = {"wake": config.WAKE_WORD, "earcons": config.EARCONS, "compact": False, "pin": True, "reduce": False, "announce": True, "forward": True, "autoreply": False, "answercalls": False, "screencalls": False, "callhindi": False, "musicaware": True,
                  "workspace": ""}
 HISTORY = 60                                       # samples kept per metric (2 minutes at 2 s)
 SERVICE_EVERY_S = 45
@@ -167,9 +167,11 @@ def check_services(a, slow: bool = True) -> list[dict]:
         out.append(_svc("chrome", "Chrome extension", "warn" if SEEN.exists() else "off",
                         "installed, not connected (Chrome closed?)" if SEEN.exists() else "not installed (./install_extension.sh)"))
     # Machines over SSH
-    for name, target in config.MACHINES.items():
+    import machines
+    for name in config.MACHINES:
+        target = machines.target(name)
         t0 = time.monotonic()
-        p = _run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", target, "true"], 8)
+        p = _run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", *machines.key_opts(), target, "true"], 8)
         ms = int((time.monotonic() - t0) * 1000)
         if p and p.returncode == 0:
             sudo = "sudo configured" if config.MACHINE_SUDO.get(name) else "no sudo password"
@@ -381,6 +383,86 @@ class Dashboard:
             self._ws_sent = key
             self.a.ui.send(type="workspace", **w)
 
+    def _today_extra(self) -> dict:
+        """The Today page's extras: what CLOVE heard while muted, what she learned lately, and tomorrow."""
+        import datetime
+        out = {"observed": [], "learned": [], "tomorrow": []}
+        try:
+            import observed
+            out["observed"] = observed.recent(limit=8)
+        except Exception:                                          # noqa: BLE001
+            log.debug("today: observed", exc_info=True)
+        try:
+            import memory
+            out["learned"] = memory.recent_notes(5)
+        except Exception:                                          # noqa: BLE001
+            log.debug("today: learned", exc_info=True)
+        try:
+            import agenda
+            day = datetime.date.today() + datetime.timedelta(days=1)
+            out["tomorrow"] = [{"time": e["time"], "title": e["title"]} for e in agenda.events_between(day, day)][:6]
+            lo = datetime.datetime.combine(day, datetime.time.min).timestamp()
+            out["tomorrow"] += [{"time": time.strftime("%H:%M", time.localtime(r["at"])), "title": r["text"]}
+                                for r in agenda.reminder_rows() if lo <= r["at"] < lo + 86400][:4]
+        except Exception:                                          # noqa: BLE001
+            log.debug("today: tomorrow", exc_info=True)
+        return out
+
+    # ---- the Analytics page and the settings on it ----------------------------------------------
+    def _send_insights(self, days: int = 7):
+        async def go():
+            import insights
+            snap = await asyncio.to_thread(insights.snapshot, max(1, min(days, 90)))
+            snap["today"] = await asyncio.to_thread(self._today_extra)
+            self.a.ui.send(type="insights", **snap)
+        asyncio.create_task(go())
+
+    def _change(self, m: dict):
+        """One change from the Analytics or Preferences page: how CLOVE talks, preferences, shortcuts, habits, watches."""
+        t, op = m.get("type"), m.get("op")
+        key, val, out = str(m.get("key") or "")[:60], m.get("value", ""), ""
+        if t == "interaction":
+            import interaction
+            fn = {"set": interaction.set_value, "add": interaction.add_item, "remove": interaction.remove_item}.get(op)
+            out = fn(key, val if isinstance(val, (str, bool)) else str(val)) if fn else "error: unknown change"
+            if op == "set" and key == "offline" and not out.startswith("error"):
+                switched = self.a.apply_offline(bool(interaction.get()["offline"]))
+                if switched:
+                    self.a.ui.send(type="toast", level="info", text=switched)
+        elif t == "pref":
+            import memory
+            out = memory.prefer(key, str(val), "told") if op == "set" else memory.unprefer(key)
+        elif t == "shortcut":
+            import shortcuts
+            phrase = str(m.get("phrase") or "")[:80]
+            if op == "remove":
+                out = shortcuts.store.remove(phrase)
+            elif op == "run":
+                sc = shortcuts.store.match(phrase)
+                if sc:
+                    async def go():
+                        self.a.ui.send(type="toast", level="info", text=await shortcuts.store.run(self.a, sc))
+                        self._send_insights()
+                    asyncio.create_task(go())
+                else:
+                    out = f"error: no shortcut called {phrase}"
+        elif t == "habit":
+            import predict
+            out = predict.mute(str(m.get("name") or ""), op == "mute")
+        elif t == "voice":
+            import voicegate
+            g = voicegate.gate
+            out = {"learn": g.start_enrolment, "on": lambda: g.set_enabled(True), "off": lambda: g.set_enabled(False),
+                   "forget": g.forget}.get(op, lambda: "error: unknown voice action")()
+            if op == "learn":
+                self.a.ui.send(type="toast", level="info", text=out)
+        elif t == "watch" and op == "remove":
+            import research
+            out = research.unwatch(str(m.get("topic") or ""))
+        if out.startswith("error"):
+            self.a.ui.send(type="toast", level="warn", text=out[7:])
+        self._send_insights()
+
     async def _apply_window_soon(self):
         for _ in range(20):                         # the window appears a moment after start-up
             await asyncio.sleep(0.5)
@@ -394,7 +476,7 @@ class Dashboard:
         t = m.get("type")
         if t == "setting":
             k, v = m.get("key"), m.get("value")
-            if k in ("wake", "earcons", "pin", "reduce") and isinstance(v, bool):
+            if k in ("wake", "earcons", "pin", "reduce", "announce", "forward", "autoreply", "answercalls", "screencalls", "callhindi", "musicaware") and isinstance(v, bool):
                 self.prefs[k] = v
             elif k == "workspace" and isinstance(v, str):
                 v = os.path.expanduser(v.strip())
@@ -410,6 +492,16 @@ class Dashboard:
             self.a.ui.send(**self.info())
             if k == "pin" and self.prefs["compact"]:
                 asyncio.create_task(asyncio.to_thread(set_window, "compact", self.prefs["pin"]))
+            return True
+        if t == "observed_clear":
+            import observed
+            observed.clear()
+            return True
+        if t == "insights":
+            self._send_insights(int(m.get("days") or 7))
+            return True
+        if t in ("interaction", "pref", "shortcut", "habit", "watch", "voice"):
+            self._change(m)
             return True
         if t == "window":
             mode = "compact" if m.get("mode") == "compact" else "expanded"

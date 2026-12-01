@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import site
+import threading
 
 import numpy as np
 
@@ -41,7 +42,19 @@ def _preload_cuda_libs():
 
 
 class STT:
+    _shared = None
+    _shared_lock = threading.Lock()
+
+    @classmethod
+    def shared(cls, vocabulary: str = "") -> "STT":
+        """One Whisper model for everyone who needs it (it takes about 1.5 GB of the GPU)."""
+        with cls._shared_lock:
+            if cls._shared is None:
+                cls._shared = cls(vocabulary)
+            return cls._shared
+
     def __init__(self, vocabulary: str = ""):
+        self._lock = threading.Lock()
         _preload_cuda_libs()
         from faster_whisper import WhisperModel
         self.prompt = vocabulary
@@ -67,17 +80,30 @@ class STT:
         self.device = "cpu"
 
     def transcribe(self, pcm: bytes) -> str:
+        return self.transcribe_info(pcm, config.WHISPER_LANGUAGE or None)[0]
+
+    def transcribe_info(self, pcm: bytes, language: str | None = None) -> tuple[str, str, float]:
+        """(text, language, probability): language=None lets Whisper decide (transcriber.py uses it to tell English
+        turns from Hindi or Hinglish ones); a code ("en") forces it, and comes back with probability 1."""
         audio = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
-        kw = dict(language=config.WHISPER_LANGUAGE or None, beam_size=5, vad_filter=False,
+        kw = dict(language=language, beam_size=5, vad_filter=False,
                   condition_on_previous_text=False, initial_prompt=self.prompt or None, without_timestamps=True)
-        try:
-            segments = list(self.model.transcribe(audio, **kw)[0])
-        except RuntimeError as e:             # CUDA out of memory (another model took the GPU): don't lose the sentence
-            if self.device == "cpu":
-                raise
-            log.warning("Whisper GPU error: %s", str(e)[:100])
-            self._cpu_fallback()
-            segments = list(self.model.transcribe(audio, **kw)[0])
+        with self._lock:                      # one GPU model, several callers (dictation, the transcriber)
+            try:
+                gen, info = self.model.transcribe(audio, **kw)
+                segments = list(gen)
+            except RuntimeError as e:         # CUDA out of memory (another model took the GPU): don't lose the sentence
+                if self.device == "cpu":
+                    raise
+                log.warning("Whisper GPU error: %s", str(e)[:100])
+                self._cpu_fallback()
+                gen, info = self.model.transcribe(audio, **kw)
+                segments = list(gen)
+        lang = language or getattr(info, "language", "") or ""
+        prob = 1.0 if language else float(getattr(info, "language_probability", 0.0) or 0.0)
+        return self._join(segments, audio), lang, prob
+
+    def _join(self, segments, audio) -> str:
         kept = []
         for s in segments:
             if s.no_speech_prob > 0.6 and s.avg_logprob < -0.8:

@@ -213,6 +213,9 @@ export const Bridge = {
   /** Shrink the window down to the invisible wake strip (hidden) or back to full. */
   setCollapsed: (collapsed: boolean) => call<void>("set_collapsed", { collapsed }),
 
+  /** Orange: what the screen-edge Frame shows ("warn" | "ok" | "live"), or null to clear it. */
+  setFrame: (tone: string | null) => call<void>("set_frame", { tone }),
+
   /**
    * Pushes Clove Notch shape in window coordinates. Rust flips click-through from
    * its own cursor poll, so the flag is never a frame behind a click.
@@ -315,6 +318,12 @@ export const Bridge = {
 
   /** "Nobody can act on this" — Claude Code asks in the terminal right away. */
   approvalDecline: (requestId: string) => call<void>("approval_decline", { requestId }),
+  /** Tells CLOVE something as if he had said it (a banner's Reply / I'll take it / End). */
+  cloveTell: (text: string) => call<void>("clove_tell", { text }),
+  /** CLOVE's microphone from the notch: "toggle" | "on" | "off" | "status" → muted now (null: CLOVE isn't running). */
+  cloveMute: (action: "toggle" | "on" | "off" | "status") => call<boolean>("clove_mute", { action }),
+  /** CLOVE's own voice on or off ("mute audio"); true = silent. Null when CLOVE isn't running or is an older one. */
+  cloveSpeech: (action: "toggle" | "on" | "off" | "status") => call<boolean>("clove_speech", { action }),
 
   // ── Phone link (CLOVE for Android) ───────────────────────────────────────
   phoneLinkStatus: () => call<PhoneLinkStatus>("phone_link_status"),

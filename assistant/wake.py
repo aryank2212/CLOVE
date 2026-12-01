@@ -22,14 +22,30 @@ END_SILENCE_S = 0.45          # an utterance ends after this much quiet
 MAX_UTT_S = 7.0
 
 # Whisper's usual mishearings of the two names, plus "hey/ok/hi" in front.
-NAMES = {"clove": r"cl[oa]ve?s?|klove|clover|glove|kloof",
-         "rose": r"rose|roz|rosy|rosie"}
+NAMES = {"clove": r"cl[oa]ve?s?|klove|clover|glove|kloof|क्लोव|क्लोवे|क्लौव|क्लव|कलोव",
+         "rose": r"rose|roz|rosy|rosie"}          # not रोज़: it is also the word for "daily"
 
 
 def wake_pattern(names: list[str]) -> re.Pattern:
     alts = "|".join(NAMES.get(n, re.escape(n)) for n in names)
     # The name must be near the start ("Clove, ...", "hey Rose ...") or the whole utterance ("... thanks Clove").
-    return re.compile(rf"^\W*(?:(?:hey|hi|ok|okay|hello|oi|yo|listen)\W+)?(?:{alts})\b|\b(?:{alts})\W*$", re.I)
+    return re.compile(rf"^\W*(?:(?:hey|hi|ok|okay|hello|oi|yo|listen|सुनो|अरे|हे)\W+)?(?:{alts})(?![\w\u0900-\u097F])|"
+                      rf"(?<![\w\u0900-\u097F])(?:{alts})\W*$", re.I)
+
+
+def strict_pattern(names: list[str]) -> re.Pattern:
+    """While music plays: only the name at the very start ("Clove, ...", "hey Rose ..."), never sung mid-line."""
+    alts = "|".join(NAMES.get(n, re.escape(n)) for n in names)
+    return re.compile(rf"^\W*(?:(?:hey|hi|ok|okay|hello|oi|yo|listen)\W+)?(?:{alts})\b", re.I)
+
+
+def _nowake(text: str):
+    """One of his shortcuts marked to work without the wake word (exact phrase only)."""
+    try:
+        import shortcuts
+        return shortcuts.store.match_nowake(text)
+    except Exception:
+        return None
 
 
 def _agent_waiting() -> bool:
@@ -42,12 +58,14 @@ class WakeGate:
         self.a = a
         self.enabled = config.WAKE_WORD
         self.pattern = wake_pattern(config.WAKE_NAMES)
+        self.strict = strict_pattern(config.WAKE_NAMES)
         self.awake_until = 0.0
         self.preroll = collections.deque(maxlen=12)       # ~380 ms before the first syllable
         self.utt = bytearray()
         self.in_utt = False
         self.last_voice = 0.0
         self.replay: bytes | None = None                  # a woken utterance, handed to the brain from the mic thread
+        self.replay_text = ""                             # what it said (already read, to decide how it ended)
         self.busy = False
         self.recogniser = None
         if self.enabled:
@@ -55,6 +73,18 @@ class WakeGate:
             self.recogniser = Recogniser.shared()
 
     # ---- state ---------------------------------------------------------------------------
+    def music(self) -> bool:
+        """Music or a video is playing on the speakers (media_aware.py)."""
+        media = getattr(self.a, "media", None)
+        return bool(media and media.playing)
+
+    def window(self) -> float:
+        """How long he stays awake after the last word: shorter while music plays, so the song isn't heard as him."""
+        if self.music():
+            import media_aware
+            return min(config.WAKE_WINDOW_S, media_aware.MEDIA_WAKE_WINDOW_S)
+        return config.WAKE_WINDOW_S
+
     def awake(self, now: float | None = None) -> bool:
         if not self.enabled:
             return True
@@ -63,13 +93,15 @@ class WakeGate:
         engaged = (a.speaking() or a.awaiting or a.busy or a.calls.audible()
                    or (tools.plan and tools.plan.get("approval") == "pending") or _agent_waiting())
         if engaged:
-            self.awake_until = max(self.awake_until, now + config.WAKE_WINDOW_S)
+            self.awake_until = max(self.awake_until, now + self.window())
         return now < self.awake_until
 
     def wake(self, why: str):
+        if why == "notification" and self.music() and not self.awake():
+            return                                  # with music on, a message waits for "Clove, ..." instead
         if not self.awake():
             log.info("awake (%s)", why)
-        self.awake_until = time.monotonic() + config.WAKE_WINDOW_S
+        self.awake_until = time.monotonic() + self.window()
 
     def sleep(self):
         self.awake_until = 0.0
@@ -86,7 +118,7 @@ class WakeGate:
         """Called for every mic chunk. Returns the chunks to give the brain, or None while asleep."""
         if self.awake(now):
             if voice:
-                self.awake_until = now + config.WAKE_WINDOW_S
+                self.awake_until = now + self.window()
             self.in_utt = False
             return chunks
         data = b"".join(chunks)
@@ -108,6 +140,12 @@ class WakeGate:
 
     def _check(self, pcm: bytes):
         try:
+            from turn_taking import has_speech
+            if not has_speech(pcm):                   # a noise, not a voice: don't spend the recogniser on it
+                return
+            import voicegate
+            if voicegate.allow(pcm, self.music(), True) != "owner":
+                return                                # someone else, music, or learning his voice: not a wake word
             model = getattr(self.recogniser, "model", None)
             if model is None:                         # recogniser still loading: don't make him wait for it
                 self._woken(pcm, "(recogniser loading)")
@@ -116,14 +154,24 @@ class WakeGate:
             segs, _ = model.transcribe(x, beam_size=1, vad_filter=False, without_timestamps=True,
                                        condition_on_previous_text=False, initial_prompt=", ".join(config.WAKE_NAMES).title())
             text = " ".join(s.text for s in segs).strip()
-            if text and self.pattern.search(text):
+            pattern = self.strict if self.music() else self.pattern
+            if text and pattern.search(text):
+                self.replay_text = text
                 self._woken(pcm, repr(text))
+            elif text and (sc := _nowake(text)) is not None:
+                log.info("wake-free shortcut heard: %r", sc["phrase"])
+                import asyncio
+                self.a.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.a.run_nowake(sc)))
             elif text:
-                log.debug("asleep, ignored: %r", text)
+                log.debug("asleep, ignored%s: %r", " (music playing)" if self.music() else "", text)
         except Exception as e:
             log.warning("wake check failed: %s", e)
         finally:
             self.busy = False
+
+    def take_replay_text(self) -> str:
+        text, self.replay_text = self.replay_text, ""
+        return text
 
     def _woken(self, pcm: bytes, why: str):
         self.wake(why)

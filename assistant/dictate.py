@@ -100,7 +100,7 @@ class Dictation:
         if self.stt is None:
             from prompt import vocabulary
             from stt import STT
-            self.stt = STT(vocabulary())
+            self.stt = STT.shared(vocabulary())
 
     # ---- audio thread ---------------------------------------------------------------------
     def on_audio(self, data: bytes, voice: bool, now: float) -> bool:

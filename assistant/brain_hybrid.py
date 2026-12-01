@@ -46,7 +46,7 @@ class HybridBrain(LocalBrain):
             from tts import TTS
             from prompt import vocabulary
             if self.stt is None:
-                self.stt = await asyncio.to_thread(STT, vocabulary())
+                self.stt = await asyncio.to_thread(STT.shared, vocabulary())
             if self.tts is None:
                 self.tts = await asyncio.to_thread(TTS)
         self.system = system_prompt("hybrid") + (

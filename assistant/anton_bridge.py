@@ -9,6 +9,7 @@ for act tools is handled by Forge + Hermes (Telegram), not by Clove.
 import asyncio
 import json
 import logging
+import re
 import urllib.request
 import urllib.error
 from typing import Any
@@ -116,7 +117,13 @@ async def talk_to_anton(message: str, context: str = "") -> str:
     import cli_adapter
     prompt = (context + "\n\n" if context else "") + message
     r = await cli_adapter.run_task(prompt, "hermes", machine="anton", timeout=180, retries=0)
-    return r.output if r.ok else f"error: {r.error}"
+    if r.ok:
+        return r.output
+    if re.search(r"no access token|not logged in|login required|401|unauthori[sz]ed", r.error or "", re.I):
+        return ("error: Hermes Agent on Anton isn't signed in to its AI provider (Nous Portal). He has to sign in once on "
+                "Anton himself: ssh ak@192.168.1.44, then run `hermes login` (or `hermes setup` to pick another provider). "
+                "Anton's own tools and events still work (anton_status, anton_tools, anton_events).")
+    return f"error: {r.error}"
 
 
 def text_me(message: str) -> str:

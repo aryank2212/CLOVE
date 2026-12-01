@@ -38,6 +38,9 @@ HOSTNAME = os.uname().nodename
 MACHINES = {k.strip().lower(): v.strip() for k, v in
             (x.split("=", 1) for x in _env("MACHINES", "").split(",") if "=" in x)}
 MACHINE_SUDO = {m: _env(f"{m.upper()}_SUDO_PASSWORD") for m in MACHINES}
+# A machine can have several addresses, tried in order: MACHINES=anton=ak@192.168.1.44|ak@100.77.54.107 (home network
+# first, Tailscale when away). SSH_KEYS: key files to offer (comma-separated), for keys SSH wouldn't try by itself.
+SSH_KEYS = [os.path.expanduser(x.strip()) for x in _env("SSH_KEYS", "").split(",") if x.strip()]
 # Coding agents, tried in this order until one works (a missing, logged-out or out-of-quota CLI is skipped).
 # Each entry is cli or cli@machine. Free ones: gemini (Gemini CLI, free with a Google login), kilo/opencode on
 # local Qwen, hermes (Nous free models). claude uses CLAUDE_MODEL_COMPLEX at CLAUDE_EFFORT.
@@ -50,6 +53,17 @@ ASK_BEFORE_RISKY = _env("ASK_BEFORE_RISKY", "on").lower() != "off"
 # Optional Telegram notifications (for free call-me links)
 TELEGRAM_BOT_TOKEN = _env("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = _env("TELEGRAM_CHAT_ID")
+# CLOVE's own bot for messages it sends you on its own (messages while you're away). Not TELEGRAM_BOT_TOKEN when
+# another program (e.g. Hermes) reads that bot: your replies would go to it. Empty: nothing is forwarded.
+CLOVE_TELEGRAM_BOT_TOKEN = _env("CLOVE_TELEGRAM_BOT_TOKEN")
+# Instagram DMs through Instagram's official API (instagram.py): his Meta app's long-lived token and app secret, and a
+# phrase of his choosing for the webhook setup. Meta reaches IG_WEBHOOK_PORT through a tunnel (every delivery is
+# checked against the app secret).
+IG_ACCESS_TOKEN = _env("IG_ACCESS_TOKEN")
+IG_APP_SECRET = _env("IG_APP_SECRET")
+IG_VERIFY_TOKEN = _env("IG_VERIFY_TOKEN")
+IG_WEBHOOK_HOST = _env("IG_WEBHOOK_HOST", "0.0.0.0")
+IG_WEBHOOK_PORT = int(_env("IG_WEBHOOK_PORT", "8790") or 8790)
 # Full machine access (sudo) on this PC. Set SUDO_PASSWORD in .env (never in code).
 SUDO_PASSWORD = _env("SUDO_PASSWORD")
 # Voice brain: qwen3:8b fits entirely on the 8 GB GPU (~40 tokens/s, a tool call in under a second). The 27B
@@ -64,6 +78,9 @@ LOCAL_KEEP_WARM_MIN = int(_env("LOCAL_KEEP_WARM_MIN", "2"))  # minutes the model
 WHISPER_MODEL = _env("WHISPER_MODEL", "large-v3-turbo")     # speech-to-text; small.en is lighter
 WHISPER_COMPUTE = _env("WHISPER_COMPUTE", "int8_float16")
 WHISPER_LANGUAGE = _env("WHISPER_LANGUAGE", "en")
+# What CLOVE writes down for his spoken turns on the Gemini brain (transcriber.py): auto = Whisper for English, Gemini
+# Flash in Roman script for Hindi/Hinglish, else Gemini Live's own words | whisper = this PC only | gemini = as before
+TRANSCRIBER = _env("TRANSCRIBER", "auto")
 # Kokoro voices: bm_george, bm_lewis, bm_daniel, bm_fable (British male); a blend like "bm_george:0.6,bm_lewis:0.4"
 LOCAL_VOICE = _env("LOCAL_VOICE", "bm_george")
 LOCAL_VOICE_SPEED = float(_env("LOCAL_VOICE_SPEED", "1.0"))
@@ -152,11 +169,15 @@ WAKE_WORD = _env("WAKE_WORD", "on").lower() != "off"
 WAKE_NAMES = [n.strip().lower() for n in _env("WAKE_NAMES", "clove,rose").split(",") if n.strip()]
 WAKE_WINDOW_S = float(_env("WAKE_WINDOW_S", "40"))
 # Focus mode nudges you when one of these shows up in the focused window or Chrome tab
+# The search engine for "search the web" (tools.web_search): bing (default), google, duckduckgo or brave.
+SEARCH_ENGINE = _env("SEARCH_ENGINE", "bing").lower()
 FOCUS_DISTRACTIONS = [d.strip() for d in _env("FOCUS_DISTRACTIONS",
                       "youtube,instagram,reddit,twitter,x.com,facebook,netflix,hotstar,primevideo,9gag").split(",") if d.strip()]
 # Text or voice-note Clove from your phone via your Telegram bot (TELEGRAM_BOT_TOKEN/CHAT_ID). Off by default: a bot
 # token can only be polled by one program, so leave it off if another service (e.g. Hermes) reads the same bot.
 PHONE_INBOX = _env("PHONE_INBOX", "off").lower() == "on"
+# Away from the PC (screen locked, or pointer and window still this long): message notifications go to Telegram too.
+AWAY_AFTER_MIN = float(_env("AWAY_AFTER_MIN", "10") or 10)
 # Short chimes: heard you (wake), job done/failed, dictation on/off
 EARCONS = _env("EARCONS", "on").lower() != "off"
 EARCON_VOLUME = float(_env("EARCON_VOLUME", "0.18"))

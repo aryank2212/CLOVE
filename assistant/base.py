@@ -2,21 +2,26 @@
 switch between brains (Gemini in the cloud, Qwen on this PC). A brain only implements how speech reaches a model
 and back, so everything running (jobs, memory, cursor) survives a switch."""
 import asyncio
+import json
+import os
 import collections
 import logging
 import re
 import time
 
+import numpy as np
+
 import config
 import memory
 import screen
-from audio import pick_route
+from audio import MicFollower, pick_route
 from daymem import DayMemory
 from jobs import Job, Jobs
 from routines import Routines
 from tools import LABELS as LABELS_NOTCH, Toolbox, describe, is_failure
 
 log = logging.getLogger("clove")
+OBSERVING_TOOLS = {"remember", "recall", "recall_research"}     # while muted CLOVE may learn and look up, never act
 QUIET_TOOLS = {"update_step", "record_approval", "job_status"}     # shown in the plan card, not as activity rows
 
 
@@ -54,6 +59,21 @@ def parse_switch(text: str) -> str | None:
     return None
 
 
+OBSERVING_NOTE = ("[System note, not a request] He has muted you, and to him you are now silent. OBSERVATION MODE: keep "
+                  "listening and learning from everything he says, and keep track of it. Anything you say is never heard "
+                  "and nothing is shown to him, so keep any reply to one short line. You cannot do tasks or use tools "
+                  "now. When he says \"wake up\" you are back.")
+
+
+def held_summary(notes: list[str]) -> str:
+    """What came in while he had CLOVE muted, as one note: told once, briefly, not one announcement each."""
+    body = "\n".join(f"- {n[:500]}" for n in notes[-15:])
+    more = f"\n(and {len(notes) - 15} earlier ones)" if len(notes) > 15 else ""
+    return (f"[System note, not a request] He had you muted; he just unmuted you. While muted, these came in:\n"
+            f"{body}{more}\nGive him ONE short summary of them (who, roughly what), then ask if he wants to act on "
+            f"any. Don't read them all out one by one.")
+
+
 class Assistant:
     def __init__(self, ui, speaker=None):
         self.ui, self.speaker = ui, speaker
@@ -76,6 +96,7 @@ class Assistant:
             pass
         self.run_task: asyncio.Task | None = None
         self.recent: collections.deque = collections.deque(maxlen=24)   # (role, text) carried over on a switch
+        self._offline_at = 0.0                                   # since when the voice connection is down (_ticker)
         self.pending_notes: list[str] = []
         self._switch_asked = ""       # utterance already handled as a voice switch
         self.jobs = Jobs(self._job_changed, self._job_finished)
@@ -94,12 +115,32 @@ class Assistant:
         self.pair = Pair(self)
         from dashboard import Dashboard
         self.dashboard = Dashboard(self)
+        from notifications import Notifications
+        self.messages = Notifications(self)      # message notifications: announced, and kept for "what came in?"
+        from autoreply import AutoReply
+        self.autoreply = AutoReply(self)         # answers WhatsApp messages for him when he turns it on
+        from instagram import Instagram
+        self.instagram = Instagram(self)         # Instagram DMs through the official API, when it is set up
+        from call_watch import CallWatch
+        self.call_watch = CallWatch(self)        # picks up his WhatsApp calls when he turns it on
+        from media_aware import MediaWatch
+        from speaker_aware import SpeakerAware
+        self.speaker_aware = SpeakerAware(enabled=os.environ.get("SPEAKER_AWARE", "on").lower() != "off")
+        self.media = MediaWatch(self)            # music on the speakers: not taken for him, and turned down while he talks
+        from away import Away
+        self.away = Away(self)                   # at the PC or not: messages go to Telegram while he's away
         from notch import Notch
         self.notch = Notch(self)             # Clove Notch app at the top of the screen, when it runs
         self._notch_utt = -1
+        self._notch_said = ""                # his last answer, for Clove Notch's voice card
         self.connected = False
         # audio / visual state
-        self.muted = False
+        self.muted = False            # muted: CLOVE does not listen (Clove Notch's mic button, the window)
+        self.silent = False           # silent: CLOVE does not speak or play sounds (Clove Notch's sound button)
+        self.held_notes: list[str] = []   # what came in while muted, told on unmute
+        self.quit = lambda: None      # set by agent.py: ends this CLOVE (ctl "quit", Clove Notch's Quit)
+        self.mode = "off"             # Clove Notch's Work / DND / Sleep (set_mode)
+        self._mode_muted = False      # Sleep muted CLOVE (so leaving Sleep unmutes it)
         self.half_duplex = False
         self.echo_tail = 0.4          # seconds the mic stays muted after Clove stops talking
         self.mic_level = 0.0
@@ -123,6 +164,9 @@ class Assistant:
         self.cap_who = None
         self.user_utt = ""
         self._learn_utt = -1          # request whose first tool call was already offered to learned.py
+        from unmute import UnmuteListener
+        self.unmuter = UnmuteListener(self)
+        self.online_brain = ""        # the brain to go back to when offline mode is turned off
 
     # ---- the active brain --------------------------------------------------------------
     @property
@@ -140,7 +184,11 @@ class Assistant:
             await self.brain.send_text(text)
 
     async def notify(self, note: str):
-        """A system note for the model (reminder due, job finished) - not a user request."""
+        """A system note for the model (reminder due, job finished) - not a user request. While he has CLOVE muted
+        it is kept, and told when he unmutes. The same in Do Not Disturb and Sleep."""
+        if self.silent or self.muted or getattr(self, "mode", "off") in ("dnd", "sleep"):
+            self.held_notes.append(note)
+            return
         if self.brain and self.connected:
             await self.brain.notify(note)
         else:
@@ -153,6 +201,9 @@ class Assistant:
                                       "details that aren't in this result.)"))
 
     async def deliver_job(self, job: Job):
+        if self.silent or self.muted or getattr(self, "mode", "off") in ("dnd", "sleep"):
+            self.held_notes.append(self.job_note(job))
+            return
         if self.brain and self.connected:
             await self.brain.deliver_job(job)
         else:
@@ -167,9 +218,10 @@ class Assistant:
         text = text.strip()
         if text and not (self.recent and self.recent[-1] == (role, text)):
             self.recent.append((role, text[:400]))
-            if role == "assistant":
+            if role == "assistant" and not self.muted:           # muted looks muted: nothing on the notch
                 self._notch_prompt()
                 self.notch.reply(text)
+                self._notch_said = text
             try:
                 memory.add_turn(role, text)          # kept on disk, so it still knows after a restart
             except Exception:
@@ -297,10 +349,117 @@ class Assistant:
             log.warning("greeting failed: %s", e)
 
     # ---- inputs from the window and the microphone -------------------------
+    def set_muted(self, on: bool) -> bool:
+        """Stop or start listening, from wherever (the window, Clove Notch's mic button, a phone call), and keep the
+        window and the notch showing it."""
+        on = bool(on)
+        changed = on != self.muted
+        self.muted = on
+        if changed and on and getattr(self, "unmuter", None) is not None:
+            self.unmuter.muted_since = time.monotonic()      # a wake-up right after muting is noise (unmute.py)
+        if changed:
+            log.info("CLOVE's microphone %s", "muted (not listening)" if on else "on")
+            self.ui.send(type="muted", value=on)
+            if getattr(self, "notch", None) is not None:
+                self.notch.event("CloveMute", muted=on)
+            if on and self.observing and self.brain and getattr(self.brain, "context", None):
+                asyncio.ensure_future(self.brain.context(OBSERVING_NOTE))
+            if not on and self.held_notes and not self.silent and getattr(self, "mode", "off") not in ("dnd", "sleep"):
+                notes, self.held_notes = self.held_notes, []         # what came in while muted: told once
+                self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.notify(held_summary(notes))))
+        return on
+
+    @property
+    def observing(self) -> bool:
+        """Muted, but still hearing: it looks and sounds muted (no sound, no captions, no tasks) while CLOVE listens,
+        learns and thinks of replies nobody hears. interaction "observe_muted" off makes mute deaf, as before."""
+        if not self.muted:
+            return False
+        import interaction
+        return bool(interaction.get().get("observe_muted", True))
+
+    def apply_offline(self, on: bool) -> str:
+        """Offline mode: Qwen (on this PC) answers; turning it off goes back to the brain he had."""
+        if on and self.active != "qwen":
+            self.online_brain = self.active
+            return self.request_switch("qwen", "offline")
+        if not on and self.active == "qwen" and self.online_brain and self.online_brain != "qwen":
+            return self.request_switch(self.online_brain, "online")
+        return ""
+
+    async def run_nowake(self, sc: dict):
+        """A shortcut he marked to work without the wake word, heard while CLOVE was asleep: run it quietly (a chime and
+        a caption), without waking the brain."""
+        import shortcuts
+        import sounds
+        self.caption("you", sc["phrase"], new=True)
+        out = await shortcuts.store.run(self, sc)
+        self.caption("clove", out.split(" Say this to him:")[0], new=True)
+        sounds.play(self, "done" if not out.startswith("Stopped") else "fail")
+
+    async def mute_after_speaking(self, start_within: float = 4.0, max_wait: float = 15.0):
+        """"Mute yourself": the microphone goes off once CLOVE has said its last words ("Muted, sir."), not before,
+        so the reply is never cut short and nothing he says after it is heard."""
+        t0 = time.monotonic()
+        while not self.speaking() and time.monotonic() - t0 < start_within:
+            await asyncio.sleep(0.1)                     # the reply hasn't started yet
+        while self.speaking() and time.monotonic() - t0 < max_wait:
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(0.25)                        # the last syllable leaves the speakers
+        self.set_muted(True)
+        log.info("muted by voice")
+
+    def set_silent(self, on: bool) -> bool:
+        """Stop or start speaking and playing sounds (Clove Notch's sound button). The microphone is not touched:
+        he can still be asked things, and answers in the window and on the notch. What he would have said aloud
+        meanwhile is kept and told when the sound comes back."""
+        on = bool(on)
+        changed = on != self.silent
+        self.silent = on
+        if getattr(self, "speaker", None):
+            self.speaker.silent = on
+            if on:
+                self.speaker.clear()              # stop mid-sentence
+        if changed:
+            log.info("CLOVE's voice %s", "muted (not speaking)" if on else "on")
+            if getattr(self, "notch", None) is not None:
+                self.notch.event("CloveSpeech", silent=on)
+        if changed and not on and self.held_notes:
+            notes, self.held_notes = self.held_notes, []
+            try:
+                asyncio.get_running_loop().create_task(self.notify(held_summary(notes)))
+            except RuntimeError:
+                self.pending_notes.append(held_summary(notes))
+        return on
+
+    def set_mode(self, mode: str) -> str:
+        """Clove Notch's focus slider. work: a focus session (non-urgent things wait); dnd: nothing read out, kept
+        for one summary after; sleep: dnd and not listening either. off: back to normal."""
+        mode = mode if mode in ("work", "dnd", "sleep") else "off"
+        old, self.mode = self.mode, mode
+        if old == mode:
+            return mode
+        log.info("mode %s -> %s", old, mode)
+        if mode == "work" and not self.focus.active:
+            self.focus.start(240)
+        elif old == "work" and self.focus.active:
+            self.focus.stop()
+        if mode == "sleep":
+            self._mode_muted = not self.muted
+            self.set_muted(True)
+        elif old == "sleep" and self._mode_muted:
+            self._mode_muted = False
+            self.set_muted(False)
+        # Out of Do Not Disturb or Sleep: one summary of what was held (if his voice is on; else it waits for the voice).
+        if mode in ("off", "work") and old in ("dnd", "sleep") and self.held_notes and not self.silent:
+            notes, self.held_notes = self.held_notes, []
+            asyncio.get_running_loop().create_task(self.notify(held_summary(notes)))
+        return mode
+
     def on_ui(self, m: dict):
         t = m.get("type")
         if t == "mute":
-            self.muted = bool(m.get("value"))
+            self.set_muted(m.get("value"))
         elif t == "text":
             text = str(m.get("text", "")).strip()[:2000]
             if text:
@@ -327,6 +486,13 @@ class Assistant:
         """Audio thread. While Clove talks (and echo is possible) the mic is muted so he doesn't hear and
         obey himself; otherwise a noise gate only lets real speech through."""
         now = time.monotonic()
+        sa = self.speaker_aware
+        if sa.enabled and sa.tap.proc is not None:             # what the speakers play is taken out of what the mic hears
+            data = sa.feed(data)
+            if not data:
+                return
+            x = np.frombuffer(data, dtype=np.int16).astype(np.float32)
+            rms = float(np.sqrt(np.mean(x * x))) / 32768
         echo = self.half_duplex and self.speaker is not None and (
             self.speaker.playing or now - self.speaker.last_sound < self.echo_tail or self.calls.audible())
         if not echo:      # noise floor: falls fast, rises slowly, so speech doesn't drag it up
@@ -334,14 +500,20 @@ class Assistant:
             self.mic_chunks += 1
             rate = 0.2 if self.mic_chunks < 45 else (0.1 if rms < f else 0.002)   # calibrate in the first ~1.5 s
             self.noise_floor = f + rate * (rms - f)
-        voice = rms > max(0.004, self.noise_floor * 2.5) and not echo and not self.muted
-        self.mic_level = 0.0 if echo or self.muted else min(1.0, max(0.0, rms - self.noise_floor) * 10)
+        deaf = self.muted and not self.observing                  # muted and not observing: nothing goes on
+        voice = rms > max(0.004, self.noise_floor * 2.5) and not echo and not deaf
+        self.mic_level = 0.0 if echo or self.muted else min(1.0, max(0.0, rms - self.noise_floor) * 10)   # looks muted
         if voice:
             self.last_voice, self.heard = now, True
 
         if self.dictation.on_audio(data, voice and not echo and not self.muted, now):
             return                                           # dictating: his words are typed, not sent to a brain
-        if not self.connected or self.muted:
+        # "wake up" (muted) and "mute" (awake) are spotted here, on this PC, in his voice (unmute.py).
+        if not echo:
+            self.unmuter.on_audio(data, rms > max(0.004, self.noise_floor * 2.5), now)
+        if deaf:
+            return                                           # muted, not observing: nothing reaches a brain
+        if not self.connected:
             return
         chunks = [data]
         if echo:
@@ -356,9 +528,15 @@ class Assistant:
             if now >= self.gate_until:
                 self.preroll.append(data)
                 chunks = [bytes(len(data))]
-        if self.wake.enabled:
-            for frame in self.wake.take_replay():           # "Clove, open YouTube": the words that woke him
-                self.feed_audio([frame], True, now)
+        if self.wake.enabled and not self.muted:             # observing hears everything: no wake word needed
+            frames = self.wake.take_replay()                # "Clove, open YouTube": the words that woke him
+            if frames:
+                text = self.wake.take_replay_text()
+                feed = getattr(self.brain, "feed_replay", None)
+                # A finished sentence goes as one turn at once; one that trails off goes through the turn-taker.
+                if not (feed and self.connected and feed(b"".join(frames), text)):
+                    for frame in frames:
+                        self.feed_audio([frame], True, now)
             chunks = self.wake.filter(chunks, voice and not echo, now)
             if chunks is None:
                 return
@@ -375,10 +553,19 @@ class Assistant:
     def caption(self, who: str, text: str, new: bool | None = None):
         new = self.cap_who != who if new is None else new
         self.cap_who = who
+        if self.muted:
+            return                                           # muted looks muted: nothing is shown
         self.ui.send(type="caption", who=who, text=text, new=new)
 
     def activity(self, aid: str, kind: str, label: str, state: str, detail: str = "", job: str = ""):
         self.ui.send(type="activity", id=aid, kind=kind, label=label, state=state, detail=detail, job=job)
+
+    def replace_user_words(self, text: str):
+        """A better transcript of his last spoken turn (transcriber.py) replaces what Gemini wrote down: in the window's
+        caption, on the notch (it reads user_utt), and in what is remembered and logged."""
+        import words
+        self.user_utt = words.apply(text)                  # his own fixes for what she keeps mishearing (words.py)
+        self.ui.send(type="caption", who="you", text=self.user_utt, new=False, replace=True)
 
     def user_said(self, text: str, typed: bool = False, new: bool | None = None) -> bool:
         """Show the user's words; returns True when this starts a new request."""
@@ -391,15 +578,23 @@ class Assistant:
                 self.brain.on_new_request()
         self.user_utt += text
         self.caption("you", text, new=True if typed else (True if new else None))
-        decision = self.tools.on_user_words(self.user_utt)
+        try:
+            import commitments
+            import interaction
+            note = commitments.offer(self.user_utt) if interaction.get()["proactive"] and not self.muted else None
+            if note:                                       # after his request is answered, not over it
+                self.loop.call_later(5, lambda: asyncio.create_task(self.notify(note)))
+        except Exception:
+            log.debug("commitments", exc_info=True)
+        decision = None if self.muted else self.tools.on_user_words(self.user_utt)    # "yes" to a plan is not heard while muted
         if decision:
             log.info("plan %s by the user's words: %r", decision, self.user_utt)
-        if SLEEP.search(self.user_utt) and self.wake.enabled:
+        if SLEEP.search(self.user_utt) and self.wake.enabled and not self.muted:
             self.wake.sleep()
             import sounds
             sounds.play(self, "sleep")
             log.info("asleep (asked)")
-        target = parse_switch(self.user_utt)               # "switch to qwen": handled in code, not left to a model
+        target = None if self.muted else parse_switch(self.user_utt)   # "switch to qwen": handled in code, not left to a model
         if target and target != self._switch_asked and (target != self.active or self.switching):
             self._switch_asked = target
             log.info("voice command: switch to %s", target)
@@ -411,10 +606,14 @@ class Assistant:
     # ---- tools -------------------------------------------------------------------------
     async def run_tool(self, name: str, a: dict, fc, gen: int = 0):
         """Run one tool call with activity rows, plan-step tracking and logging. Returns str or Job."""
+        if self.muted and name not in OBSERVING_TOOLS:
+            log.info("muted (observing): refused %s", name)
+            return "error: he has muted you; you are only observing, so no tasks now. Say nothing about it."
         kind, label = describe(name, a)
         self.seq += 1
         aid = f"a{self.seq}"
         quiet = name in QUIET_TOOLS
+        t0 = time.monotonic()
         if not quiet:
             self.activity(aid, kind, label, "running")
             self._notch_prompt()
@@ -422,6 +621,11 @@ class Assistant:
         steps = self.tools.link_steps(name)
         log.info("→ %s %s", name, a)
         self.busy += 1
+        import undo
+        try:
+            await asyncio.to_thread(undo.before, name, a)
+        except Exception:
+            log.debug("undo: could not note the state before %s", name, exc_info=True)
         try:
             out = await self.tools.execute(name, a, fc, gen, steps)
         except Exception as e:
@@ -432,8 +636,10 @@ class Assistant:
         if isinstance(out, Job):
             out.activity_id, out.plan_steps = aid, steps
             self.activity(aid, out.kind, label, "running", out.progress or "starting…", job=out.id)
+            self._measure(name, a, True, t0, out.label)
             return out
         out = str(out)
+        self._measure(name, a, not is_failure(out) or out.startswith(("NEEDS APPROVAL", "ALREADY")), t0, out)
         if self.active == "gemini" and fc is not None and getattr(fc, "id", None) and self.user_utt:
             # Gemini Live answered his words with a tool: let the other brains learn it as an instant command
             if self._learn_utt != self.tools.utterance:
@@ -449,6 +655,36 @@ class Assistant:
             if steps:
                 self.tools.finish_steps(steps, not fail)
         return out
+
+    def _measure(self, name: str, a: dict, ok: bool, t0: float, out=None):
+        """One tool call, for the Analytics page, the adaptive profile, "make that a shortcut" and habit prediction."""
+        import analytics
+        import predict
+        import shortcuts
+        detail = ""
+        if name in ("open_app", "open_bookmark", "quit_app"):
+            detail = str(a.get("name") or a.get("query") or "")[:60]
+        analytics.record("tool", name, ok, (time.monotonic() - t0) * 1000, detail)
+        shortcuts.store.capture(name, a, ok)
+        import undo
+        undo.record(name, a, "" if out is None else str(out), ok)
+        try:
+            sug = shortcuts.store.suggestion()
+        except Exception:
+            sug = None
+        if sug:
+            import interaction
+            if interaction.get()["proactive"]:
+                what, steps = sug
+                self.loop.call_later(6, lambda: asyncio.create_task(self.notify(
+                    f"[Proactive offer, not a request] He often does these together: {what}. After this, offer ONCE in a few "
+                    f"words to make it a voice shortcut; if he says yes and gives a phrase, call shortcut with action=add, that "
+                    f"phrase and steps={json.dumps(steps)}.")))
+        if ok:
+            if name == "run_routine" and a.get("routine"):
+                predict.note_start(str(a["routine"]))
+            elif name == "focus" and a.get("action") == "start":
+                predict.note_start("focus")
 
     def _notch_prompt(self):
         """Clove Notch shows what he asked once per request, when CLOVE starts working on it."""
@@ -534,6 +770,9 @@ class Assistant:
             quiet = (self.connected and not self.speaking() and not self.awaiting and not self.busy
                      and not self.focus.active and not self.dictation.on
                      and now - self.last_voice > 2.0 and now - self.last_narration > GLOBAL_GAP)
+            import interaction
+            if not interaction.get().get("narrate", True):           # he turned the running commentary off
+                continue
             for job in self.jobs.running():
                 if job.kind not in ("claude", "chrome") or not job.task_id:
                     continue
@@ -560,11 +799,14 @@ class Assistant:
 
     # ---- reminders & jobs ------------------------------------------------------------
     def set_reminder(self, minutes: float, message: str) -> str:
-        if not 0 < minutes <= 24 * 60:
-            return "error: minutes must be between 0 and 1440"
-        when = time.strftime("%H:%M", time.localtime(time.time() + minutes * 60))
-        self.loop.call_later(minutes * 60, lambda: asyncio.create_task(self._remind(message)))
-        return f"reminder set for {when}"
+        if minutes <= 0:
+            return "error: minutes must be more than 0"
+        import agenda                             # kept on disk: a restart no longer loses it (agenda.run says it)
+        return agenda.reminder_add(message, at=time.time() + minutes * 60)
+
+    async def _agenda(self):
+        import agenda
+        await agenda.run(self)
 
     async def _remind(self, message: str):
         import desktop
@@ -574,6 +816,9 @@ class Assistant:
     def _job_changed(self, job: Job):
         if job.step_marks and job.plan_steps:
             self.tools.mark_steps(job.step_marks, job.plan_steps)
+        if job.kind != "think":                           # a live activity on Clove Notch while it runs
+            self.notch.live("job", id=job.id, label=job.label[:80], progress=(job.progress or "")[:120],
+                            status=job.status, started=job.started)
         state = {"running": "running", "done": "ok"}.get(job.status, "fail")
         detail = job.progress if job.status == "running" else job.result.splitlines()[0][:110]
         self.activity(job.activity_id or job.id, job.kind, job.label, state, detail, job=job.id)
@@ -590,7 +835,7 @@ class Assistant:
     async def _finish_job(self, job: Job):
         try:                                           # keep the whole result: "what did you find?" works hours later
             kind = "research" if job.label.startswith("Research") else ("browser" if job.kind == "chrome" else "job")
-            rid = await asyncio.to_thread(memory.save_job, kind, job.label, job.result, job.status)
+            rid = await asyncio.to_thread(memory.save_job, kind, job.label, job.result, job.status, time.time() - job.started)
             if job.status == "done":
                 job.result = job.result + f"\n[stored in memory as #{rid}]"
         except Exception:
@@ -602,6 +847,14 @@ class Assistant:
         if job.label.startswith("[OpenCode"):
             asyncio.create_task(self._idle_ollama())
         self.notch.job_done(job.label, job.status == "done", job.result)
+        if job.kind != "think":
+            self.notch.live("job", id=job.id, label=job.label[:80], status=job.status,
+                            progress=(job.result.splitlines()[0] if job.result else "")[:160], started=job.started)
+        if not job.meta.get("phone") and self.messages.forwarding():
+            # He stepped away while it ran: the result follows him to his phone.
+            import phone
+            asyncio.create_task(asyncio.to_thread(phone.send, f"{job.label[:80]}: {job.status}\n{job.result[:1500]}",
+                                                  config.CLOVE_TELEGRAM_BOT_TOKEN))
         if job.meta.get("phone"):                      # started from his phone: text him the result as well
             import phone
             asyncio.create_task(asyncio.to_thread(phone.send, f"{job.label[:80]}: {job.status}\n{job.result[:1500]}"))
@@ -664,12 +917,45 @@ class Assistant:
         import ollama_ctl
         await asyncio.to_thread(ollama_ctl.release)
 
+    async def _proactive(self):
+        """Predicted routines offered at their usual time, and the topics he asked to be told about when they change."""
+        import predict
+        import research
+        import calwatch
+        import health
+        import backups
+        import morning
+        import places
+        import servers
+        import promises
+        import care
+        import lifelog
+        import screentime
+        import study
+        import work
+        inner = [asyncio.create_task(c) for c in (predict.run(self), research.run(self), health.run(self), calwatch.run(self),
+                                                  morning.run(self), places.run(self), backups.run(self), servers.run(self),
+                                                  promises.run(self), care.run(self), lifelog.run(self),
+                                                  screentime.run(self), study.run(self), work.run(self))]
+        try:
+            await asyncio.gather(*inner)
+        finally:
+            for t in inner:
+                t.cancel()
+
     async def _phone(self):
         from phone import PhoneInbox
         try:
             await PhoneInbox(self).run()
         except Exception as e:
             log.warning("phone inbox stopped: %s", e)
+
+    async def _hermes_link(self):
+        import hermes_link
+        try:
+            await hermes_link.run(self)
+        except Exception as e:
+            log.warning("Hermes link stopped: %s", e)
 
     async def _ctl(self):
         import ctl
@@ -686,11 +972,28 @@ class Assistant:
                  "on" if self.half_duplex else "off", self.echo_tail)
         from browser_bridge import bridge
         bridge.on_change = self._screen_changed
+        # The screen-edge Frame on Clove Notch while CLOVE drives his browser.
+        bridge.on_control = lambda active, detail="": self.notch.live("control", active=active, detail=detail)
         bridge.on_stale = lambda have, want: (log.warning("Chrome extension is out of date (v%s, need v%s)", have, want),
                                               self.ui.send(type="notice", text=f"Reload the Clove Hands extension in Chrome (v{have} loaded, v{want} available): chrome://extensions"))
         await bridge.start()
-        tasks = [asyncio.create_task(c) for c in (self._ticker(), self._watch_audio_route(), self._narrator(), self._memory_keeper(), self._screen_feeder(), self._ctl(), self._phone(),
-                                                     self.dashboard.run())]
+        try:                                                         # Clove Hands lives in one permanent folder (extension_sync.py)
+            import extension_sync
+            await asyncio.to_thread(extension_sync.sync)
+            if not await asyncio.to_thread(extension_sync.using_stable):
+                where = await asyncio.to_thread(extension_sync.chrome_folder)
+                log.warning("Chrome loads Clove Hands from %s; it should load %s", where, extension_sync.STABLE)
+                self.ui.send(type="notice", text="Move Clove Hands to its permanent folder: run assistant/install_extension.sh, then Load unpacked "
+                                                 f"in chrome://extensions (the folder {extension_sync.STABLE} is on your clipboard).")
+        except Exception:                                            # noqa: BLE001
+            log.warning("extension folder check failed", exc_info=True)
+        import voicegate
+        loop = asyncio.get_running_loop()
+        voicegate.gate.on_enrolled = lambda msg: loop.call_soon_threadsafe(
+            lambda: asyncio.create_task(self.notify(f"[System note] Learning his voice has finished: {msg} Tell him in one "
+                                                    "short sentence.")))
+        tasks = [asyncio.create_task(c) for c in (self._ticker(), self._agenda(), self._watch_audio_route(), self._narrator(), self._memory_keeper(), self._screen_feeder(), self._ctl(), self._hermes_link(), self._phone(), self.messages.run(), self.away.run(), self.call_watch.run(), self.instagram.run(), self.media.run(),
+                                                     self.dashboard.run(), self._proactive())]
         self.send_engine()
         if not first:
             self.ui.send(type="notice", text="No brain available: add GEMINI_API_KEY or install the local model.")
@@ -716,6 +1019,8 @@ class Assistant:
                 t.cancel()
 
     def _apply_route(self, route):
+        import interaction
+        self.speaker_aware.follow(route.sink, bool(interaction.get().get("speaker_aware", True)))
         self.half_duplex = self._want_half_duplex(route.echo_possible)
         self.echo_tail = route.tail
         if route.label != self.route_label:
@@ -730,13 +1035,17 @@ class Assistant:
     async def _watch_audio_route(self):
         """Follow the system's audio devices: when headphones connect or disconnect, the speaker moves by itself
         (PipeWire), and the microphone is re-pointed here without restarting Clove."""
+        follow = MicFollower()
         while True:
             await asyncio.sleep(3)
             route = await asyncio.to_thread(pick_route)
-            if self.mic and self.mic.device is None and route.source != self.mic.source:
-                log.info("microphone %s -> %s", self.mic.source, route.source)
+            if not route.ok:                       # PipeWire didn't answer properly: keep the mic and speaker in use
+                continue
+            switch_to = follow.step(self.mic.source, route) if self.mic and self.mic.device is None else None
+            if switch_to is not None:
+                log.info("microphone %s -> %s", self.mic.source, switch_to)
                 try:
-                    await asyncio.to_thread(self.mic.reopen, route.source)
+                    await asyncio.to_thread(self.mic.reopen, switch_to)
                     self.noise_floor, self.mic_chunks = 0.01, 0          # recalibrate to the new mic
                 except Exception as e:
                     log.warning("could not switch microphone: %s", e)
@@ -749,6 +1058,8 @@ class Assistant:
         now = time.monotonic()
         if not self.connected:
             return "working" if self.switching else "offline"
+        if self.muted:
+            return "idle"                                    # muted looks muted, observing or not
         if self.dictation.on:
             return "dictating"
         if self.speaking():
@@ -767,6 +1078,15 @@ class Assistant:
             return "sleeping"
         return "idle"
 
+    def offline_long(self, state: str, now: float) -> bool:
+        """The voice connection has been down for more than a moment: Clove Notch says so ("Reconnecting"), or he'd be
+        talking to a CLOVE that can't hear him. A quick resume (under 3 s) shows nothing."""
+        if state != "offline":
+            self._offline_at = 0.0
+            return False
+        self._offline_at = self._offline_at or now
+        return now - self._offline_at > 3
+
     async def _ticker(self):
         """~20 Hz: derive the visual state and push it to the window."""
         while True:
@@ -776,5 +1096,14 @@ class Assistant:
                 self.heard, self.awaiting, self.await_since = False, True, now
             if self.awaiting and now - self.await_since > 30:
                 self.awaiting = False
-            self.ui.send(type="tick", state=self.compute_state(), mic=round(self.mic_level, 3),
+            state = self.compute_state()
+            # Clove Notch shows the conversation as it goes: what it heard, then the answer.
+            # Room noise while asleep reads as "listening" too: only a conversation he started counts.
+            spoken = state in ("thinking", "working", "speaking") or (state == "listening" and self.wake.awake(now))
+            if self.offline_long(state, now):
+                self.notch.voice("offline")
+            else:
+                self.notch.voice(state if spoken else "idle", self.user_utt.strip(),
+                                 self._notch_said if state == "speaking" else "")
+            self.ui.send(type="tick", state=state, mic=round(self.mic_level, 3),
                          out=round(self.speaker.level if self.speaker else 0.0, 3), tasks=len(self.jobs.running()))

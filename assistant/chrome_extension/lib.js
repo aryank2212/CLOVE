@@ -1,7 +1,7 @@
 // Page-side toolkit injected by Clove Hands (window.__jv). Plain DOM events, no debugger bar needed.
 // Works through open shadow roots; background.js runs it inside iframes too (J.fid = frame id).
 (() => {
-  const V = 11;
+  const V = 13;
   if (window.__jv && window.__jv.v === V) return;
   const J = (window.__jv = { v: V, n: (window.__jv && window.__jv.n) || 0, fid: (window.__jv && window.__jv.fid) || 0 });
 
@@ -9,6 +9,25 @@
   const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
   const low = (s) => norm(s).toLowerCase();
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Closest-match helpers: accents, punctuation, emoji and word order must not decide whether "Send message" is found.
+  const fold = (s) => String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const toks = (s) => fold(s).split(" ").filter(Boolean);
+  const lev = (a, b, max) => {                                // edit distance, given up on above `max`
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let rowMin = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        rowMin = Math.min(rowMin, cur[j]);
+      }
+      if (rowMin > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  };
+  const tokHit = (q, words) => words.some((w) => w === q || (q.length >= 4 && (w.startsWith(q) || q.startsWith(w) && w.length >= 4)) ||
+    (q.length >= 4 && lev(q, w, q.length >= 8 ? 2 : 1) <= (q.length >= 8 ? 2 : 1)));
   const deep = (sel, root = document) => {                    // querySelectorAll that also looks inside open shadow roots
     const out = [], seen = new Set();
     const walk = (r) => {
@@ -125,20 +144,33 @@
   };
   J.findField = (q) => {
     const want = low(q); const alts = SYN[want] || [];
+    const wf = fold(q), wt = toks(q);
+    const fields = deep(EDITABLE + ",select").filter(vis);
     let best = null, bs = 0;
-    for (const e of deep(EDITABLE + ",select")) {
-      if (!vis(e)) continue;
-      const l = low([label(e), e.name, e.id, e.getAttribute("data-tab"), e.getAttribute("data-testid"), e.getAttribute("autocomplete")].join(" "));
+    for (const e of fields) {
+      const raw = [label(e), e.name, e.id, e.getAttribute("data-tab"), e.getAttribute("data-testid"), e.getAttribute("autocomplete"), e.getAttribute("aria-label"), e.placeholder, e.getAttribute("title")].join(" ");
+      const l = low(raw), lf = fold(raw);
       let s = 0;
       if (l.includes(want)) s = 3;
       for (const a of alts) if (l.includes(a)) s = Math.max(s, 2);
+      if (!s && wf && lf.includes(wf)) s = 2.5;                                          // accents, punctuation, case
+      if (!s && wt.length && wt.every((t) => tokHit(t, lf.split(" ")))) s = 1.5;         // words in any order, small typos
       if (!s) continue;
       if (want === "message" && e.closest("footer,[data-testid*=compose],form")) s += 2;
       if (want === "message" && e.closest("#side,[role=search]")) s -= 5;                 // never the chat-search box
       if (want === "search" && e.closest("#side,[role=search],header")) s += 1;
       if (s > bs) { bs = s; best = e; }
     }
-    return best;
+    if (best) return best;
+    // Nothing is called that. A composer is the editable box lowest on the page (chat apps, comment boxes); a search box
+    // is one whose type is search; a lone box is the box.
+    const open = fields.filter((e) => e.tagName !== "SELECT" && !e.disabled && !e.readOnly && e.type !== "password" && !e.closest("#side,[role=search]"));
+    if (/^(message|reply|comment|chat|text|write|compose|post)\b/.test(want) || SYN.message.some((a) => want.includes(a))) {
+      const low1 = open.filter((e) => e.matches("[contenteditable],[role=textbox],textarea")).sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
+      if (low1) return low1;
+    }
+    if (/search|find|look/.test(want)) { const sr = fields.find((e) => e.type === "search" || e.matches("[role=searchbox]")); if (sr) return sr; }
+    return open.length === 1 ? open[0] : null;
   };
   const byRef = (ref) => {
     const e = deep(`[data-jv="${CSS.escape(String(ref))}"]`)[0];
@@ -157,7 +189,7 @@
     let scope = null;
     if (spec.within) { scope = J.find({ text: spec.within }).el; if (!scope) return { el: null, near: [], why: `container "${spec.within}" not found` }; }
     const pool = deep(INTERACTIVE + "," + GENERIC, scope || document);
-    const cands = [], seen = new Set();
+    const cands = [], seen = new Set(), seen2 = new Set();
     pool.forEach((e, order) => {
       if (seen.has(e) || !vis(e)) return; seen.add(e);
       if (kindQ && !low(kindOf(e)).includes(kindQ)) return;
@@ -172,7 +204,34 @@
       const inView = r.bottom > 0 && r.top < innerHeight;
       cands.push({ e, c, order, l, s: c * 1000 + (e.matches(INTERACTIVE) ? 0 : 200) + Math.min(l.length, 150) + (inView ? 0 : 400) });
     });
-    if (!cands.length) return { el: null, near: [] };
+    if (!cands.length && q) {                                       // nothing by the plain rules: the closest match, not "nothing found"
+      const fq = fold(q), qt = toks(q);
+      if (fq) pool.forEach((e, order) => {
+        if (seen2.has(e) || !vis(e)) return; seen2.add(e);
+        if (kindQ && !low(kindOf(e)).includes(kindQ)) return;
+        const lraw = label(e); const lf = fold(lraw);
+        if (!lf || lf.length > 220) return;
+        let c = 9;
+        if (lf === fq) c = 4;
+        else if (lf.includes(fq)) c = 5;
+        else if (qt.length && qt.every((t) => tokHit(t, lf.split(" ")))) c = 6;
+        else if (qt.length >= 2 && qt.filter((t) => tokHit(t, lf.split(" "))).length / qt.length >= 0.7) c = 7;
+        if (c === 9) return;
+        const r = e.getBoundingClientRect();
+        const inView = r.bottom > 0 && r.top < innerHeight;
+        cands.push({ e, c, order, l: low(lraw), fuzzy: true, s: c * 1000 + (e.matches(INTERACTIVE) ? 0 : 200) + Math.min(lf.length, 150) + (inView ? 0 : 400) });
+      });
+    }
+    if (!cands.length) {                                           // say what IS there that is nearest, so the next try can be exact
+      const qt = toks(q); const near = [];
+      if (qt.length) for (const e of pool) {
+        if (near.length >= 6) break;
+        if (!e.matches(INTERACTIVE) || !vis(e)) continue;
+        const l = label(e); const lw = fold(l).split(" ");
+        if (l && l.length < 80 && qt.some((t) => t.length >= 3 && tokHit(t, lw)) && !near.includes(l)) near.push(l);
+      }
+      return { el: null, near };
+    }
     if (spec.nth) {                                                 // "the second Reply button"
       const minC = Math.min(...cands.map((c) => c.c));
       let grp = cands.filter((c) => c.c === minC && c.e.matches(INTERACTIVE));
@@ -184,7 +243,7 @@
     cands.sort((a, b) => a.s - b.s);
     const best = cands[0];
     const twins = cands.filter((c) => c.c === best.c && c.l === best.l && c.e.matches(INTERACTIVE)).length;
-    return { el: best.e, count: twins || 1, near: cands.slice(0, 6).map((c) => c.l) };
+    return { el: best.e, count: twins || 1, near: cands.slice(0, 6).map((c) => c.l), fuzzy: !!best.fuzzy };
   };
   // SPAs render late: look for up to `ms` before giving up
   const waitEl = async (spec, ms) => {
@@ -267,7 +326,7 @@
     const pos = await clickEl(f.el, spec);
     await J.idle(150, 1000); mo.disconnect();
     const moved = location.href !== before;
-    return { ok: true, desc: describe(f.el), count: f.count, url: location.href, moved, title: document.title,
+    return { ok: true, desc: describe(f.el), count: f.count, fuzzy: !!f.fuzzy, url: location.href, moved, title: document.title,
              noEffect: muts === 0 && !moved && !(f.el.tagName === "A" && f.el.href), x: pos.x, y: pos.y };
   };
   J.hover = async (spec) => {
@@ -472,12 +531,32 @@
   };
 
   // ------------------------------------------------------------ WhatsApp Web
+  // WhatsApp Web changes its markup now and then: every part is found by its ids first, then by what it is called and where it
+  // sits on the page (the chat list is on the left, the composer is the lowest editable box on the right).
+  const half = () => innerWidth * 0.5;
+  const leftOf = (e) => { const r = e.getBoundingClientRect(); return r.left + r.width / 2 < half(); };
+  const waEditables = () => deep('[contenteditable="true"],[contenteditable=""],[role="textbox"],input[type=text],input[type=search]').filter(vis);
   const wa = {
-    search: () => deep('#side [contenteditable="true"][role="textbox"], #side [contenteditable="true"][data-tab="3"], #side input[type=text], #side [contenteditable="true"]')[0],
-    box: () => deep('footer [contenteditable="true"][role="textbox"], #main footer [contenteditable="true"], footer div[contenteditable="true"], [contenteditable="true"][data-tab="10"]')[0],
-    rows: () => deep('#pane-side [role="listitem"], #pane-side [role="row"], #pane-side [data-testid="cell-frame-container"]').filter(vis),
-    title: () => { const t = document.querySelector('#main header span[title], #main header [data-testid="conversation-info-header-chat-title"]'); return t ? (t.getAttribute("title") || norm(t.textContent)) : ""; },
-    rowTitle: (r) => { const t = r.querySelector("span[title]"); return norm(t ? t.getAttribute("title") : r.innerText.split("\n")[0]); },
+    search: () => deep('#side [contenteditable="true"][role="textbox"], #side [contenteditable="true"][data-tab="3"], #side input[type=text], #side [contenteditable="true"]')[0]
+      || waEditables().find((e) => /search|start a new chat/i.test(label(e) + " " + (e.getAttribute("data-tab") || "")) && leftOf(e))
+      || waEditables().filter(leftOf).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0],
+    box: () => deep('footer [contenteditable="true"][role="textbox"], #main footer [contenteditable="true"], footer div[contenteditable="true"], [contenteditable="true"][data-tab="10"]')[0]
+      || waEditables().filter((e) => !leftOf(e) && /message|type a/i.test(label(e) + " " + (e.getAttribute("aria-placeholder") || ""))).sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0]
+      || waEditables().filter((e) => !leftOf(e)).sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0],
+    rows: () => {
+      const by = deep('#pane-side [role="listitem"], #pane-side [role="row"], #pane-side [data-testid="cell-frame-container"]').filter(vis);
+      if (by.length) return by;
+      return deep('[role="listitem"],[role="row"],[role="gridcell"]').filter((r) => vis(r) && leftOf(r) && r.querySelector("span[title],span[dir=auto]")).slice(0, 60);
+    },
+    title: () => {
+      const t = document.querySelector('#main header span[title], #main header [data-testid="conversation-info-header-chat-title"]');
+      if (t) return t.getAttribute("title") || norm(t.textContent);
+      const h = deep("header").filter((x) => vis(x) && !leftOf(x))[0];                 // the open chat's header, on the right
+      if (!h) return "";
+      const sp = h.querySelector("span[title]") || h.querySelector("span[dir=auto]");
+      return sp ? (sp.getAttribute("title") || norm(sp.textContent)) : norm((h.innerText || "").split("\n")[0]);
+    },
+    rowTitle: (r) => { const t = r.querySelector("span[title]") || r.querySelector("span[dir=auto]"); return norm(t ? (t.getAttribute("title") || t.textContent) : r.innerText.split("\n")[0]); },
   };
   J.waState = () => ({ onWA: location.host.includes("whatsapp.com"), ready: !!wa.search(), chat: wa.title() });
   J.waChat = async (name) => {
@@ -486,15 +565,28 @@
     const q = low(name);
     if (low(wa.title()) === q) return { ok: true, chat: wa.title(), note: "already open" };
     await flash(sb, "finding " + name);
-    if (!(await typeInto(sb, name, false))) return { ok: false, err: "couldn't type into the WhatsApp search box" };
-    let best = null, list = [], prev = "";
-    for (let i = 0; i < 30; i++) {                                             // up to ~3 s for results
-      await sleep(i ? 100 : 60);
-      list = wa.rows().map((r) => ({ r, t: wa.rowTitle(r) }));
-      const scored = list.map((x) => ({ ...x, s: low(x.t) === q ? 0 : low(x.t).startsWith(q) ? 1 : low(x.t).includes(q) ? 2 : q.split(" ").every((w) => low(x.t).includes(w)) ? 3 : 9 }))
-        .filter((x) => x.s < 9).sort((a, b) => a.s - b.s);
-      if (scored[0] && (scored[0].s === 0 || (scored[0].t === prev && i >= 2))) { best = scored[0]; break; }   // exact, or stable twice
-      prev = scored[0] ? scored[0].t : "";
+    // Search for the name as given; if nothing like it shows, for the plain name (no emoji or brackets), then its first words.
+    const plain = fold(name), words1 = plain.split(" ").filter(Boolean);
+    const queries = [name, plain, words1.slice(0, 2).join(" "), words1[0] && words1[0].length >= 3 ? words1[0] : ""].filter((x, i, a) => x && a.indexOf(x) === i);
+    let best = null, list = [];
+    for (const typed of queries) {
+      if (!(await typeInto(sb, typed, false))) return { ok: false, err: "couldn't type into the WhatsApp search box" };
+      let prev = "";
+      for (let i = 0; i < (typed === name ? 30 : 15); i++) {                  // up to ~3 s for results
+        await sleep(i ? 100 : 60);
+        list = wa.rows().map((r) => ({ r, t: wa.rowTitle(r) }));
+        const fq = fold(name), qt = toks(name);
+        const scored = list.map((x) => {
+          const lt = fold(x.t), words = lt.split(" ");
+          const s = low(x.t) === q ? 0 : low(x.t).startsWith(q) ? 1 : low(x.t).includes(q) ? 2 : q.split(" ").every((w) => low(x.t).includes(w)) ? 3
+            : lt === fq ? 0.5 : (fq && (lt.includes(fq) || (lt.length >= 4 && fq.includes(lt)))) ? 3.5                       // emoji, brackets, accents
+            : (qt.length && qt.every((t) => tokHit(t, words))) ? 4 : 9;
+          return { ...x, s };
+        }).filter((x) => x.s < 9).sort((a, b) => a.s - b.s);
+        if (scored[0] && (scored[0].s === 0 || (scored[0].t === prev && i >= 2))) { best = scored[0]; break; }   // exact, or stable twice
+        prev = scored[0] ? scored[0].t : "";
+      }
+      if (best) break;
     }
     if (!best) return { ok: false, err: `no WhatsApp chat matching "${name}". Chats shown: ${list.slice(0, 6).map((x) => x.t).join(", ") || "none"}` };
     await clickEl(best.r);
@@ -519,6 +611,96 @@
     const left = norm(box.innerText);
     if (left && left.includes(norm(text).slice(0, 20))) { J.press(box, "Enter"); await J.idle(250, 1000); }
     return norm(box.innerText).includes(norm(text).slice(0, 20)) ? { ok: false, err: "the message is still in the box; it may not have sent" } : { ok: true, chat };
+  };
+  // The open chat's last messages, oldest first: [{me, text}] (me = he wrote it). Only what is on screen.
+  J.waRecent = (n = 30) => {
+    const main = document.querySelector("#main") || (wa.box() && wa.box().closest("section,main,div[role=region],div[tabindex]")?.parentElement) || document.body;
+    if (!main || !main.querySelector(".message-out, .message-in")) return { ok: false, err: "no WhatsApp chat is open" };
+    const out = [];
+    for (const row of main.querySelectorAll(".message-out, .message-in")) {
+      const t = row.querySelector(".copyable-text [data-pre-plain-text] .selectable-text, .selectable-text.copyable-text, span.selectable-text");
+      const text = norm(t ? t.innerText : "");
+      if (text) out.push({ me: row.classList.contains("message-out"), text: text.slice(0, 500) });
+    }
+    return { ok: true, chat: wa.title(), messages: out.slice(-Math.max(1, Math.min(80, Number(n) || 30))) };
+  };
+  // ------------------------------------------------------------ Instagram Web (instagram.com/direct), the same three moves as WhatsApp
+  const ig = {
+    // Instagram's inbox rows were links to /direct/t/<id>; today they are buttons whose text ends in "· 11m" (and "Unread").
+    // The notes carousel above them has no such time, so the time is what tells a chat from a note.
+    rows: () => {
+      const links = deep('a[href^="/direct/t/"]').filter(vis);
+      if (links.length) return links;
+      return deep('[role="button"],button').filter((e) => vis(e) && /[·•]\s*(\d+\s*[smhdw]\b|now|yesterday)/i.test(e.innerText || "")).slice(0, 60);
+    },
+    box: () => deep('[role="main"] div[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"][aria-label*="essage" i]')[0],
+    main: () => document.querySelector('[role="main"]'),
+    rowTitle: (r) => norm((r.innerText || "").split("\n").map(norm).filter(Boolean)[0] || ""),
+    rowLast: (r) => (r.innerText || "").split("\n").map(norm).filter(Boolean).slice(1).join(" ").slice(0, 80),
+    title: () => {                                                  // the open thread's name: the header's first line
+      const m = ig.main(); if (!m) return "";
+      const h = m.querySelector("header") || m.querySelector('[role="heading"]');
+      const line = h ? norm((h.innerText || "").split("\n").map(norm).filter(Boolean)[0] || "") : "";
+      return line;
+    },
+  };
+  J.igState = () => ({ onIG: location.host.includes("instagram.com"), ready: ig.rows().length > 0, chat: ig.title() });
+  // Opens a thread by name; with no name, the newest one (Instagram lists the thread with the newest message first).
+  J.igChat = async (name) => {
+    if (!location.pathname.startsWith("/direct")) return { ok: false, err: "Instagram isn't on its messages page" };
+    let rows = [];
+    for (let i = 0; i < 40 && !rows.length; i++) { rows = ig.rows(); if (!rows.length) await sleep(150); }
+    if (!rows.length) return { ok: false, err: "Instagram's chat list isn't there: is it loaded and logged in?" };
+    const q = low(name || "");
+    let pick = null;
+    if (!q) pick = rows[0];
+    else {
+      const scored = rows.map((r) => ({ r, t: ig.rowTitle(r) })).map((x) => ({ ...x, s: low(x.t) === q ? 0 : low(x.t).startsWith(q) ? 1 : low(x.t).includes(q) ? 2 : 9 }))
+        .filter((x) => x.s < 9).sort((a, b) => a.s - b.s);
+      pick = scored[0] && scored[0].r;
+      if (!pick) return { ok: false, err: `no Instagram chat matching "${name}". Chats shown: ${rows.slice(0, 6).map(ig.rowTitle).join(", ")}` };
+    }
+    const want = ig.rowTitle(pick);
+    if (low(ig.title()) !== low(want)) { await clickEl(pick); await J.idle(300, 1800); }
+    for (let i = 0; i < 20 && !ig.box(); i++) await sleep(150);
+    const now = ig.title() || want;
+    const box = ig.box(); if (box) box.focus({ preventScroll: true });
+    return ig.box() ? { ok: true, chat: now } : { ok: false, err: `clicked "${want}" but the message box didn't appear` };
+  };
+  // Who is in the inbox, newest first, without opening anything (opening a chat tells the other person it was seen).
+  J.igInbox = async (n = 12) => {
+    if (!location.pathname.startsWith("/direct")) return { ok: false, err: "Instagram isn't on its messages page" };
+    let rows = [];
+    for (let i = 0; i < 40 && !rows.length; i++) { rows = ig.rows(); if (!rows.length) await sleep(150); }
+    if (!rows.length) return { ok: false, err: "Instagram's chat list isn't there: is it loaded and logged in?" };
+    return { ok: true, chats: rows.slice(0, Math.max(1, Math.min(30, Number(n) || 12))).map((r) => {
+      return { name: ig.rowTitle(r), last: ig.rowLast(r) };
+    }) };
+  };
+  J.igSend = async (text) => {
+    const box = ig.box();
+    if (!box) return { ok: false, err: "no Instagram message box: open a chat first (ig_chat)" };
+    const chat = ig.title();
+    if (!(await typeInto(box, text, false))) return { ok: false, err: "couldn't type into the message box" };
+    await sleep(120);
+    J.press(box, "Enter");
+    await J.idle(300, 1800);
+    return norm(box.innerText).includes(norm(text).slice(0, 20)) ? { ok: false, err: "the message is still in the box; it may not have sent" } : { ok: true, chat };
+  };
+  // The open thread's last messages, oldest first: [{me, text}]. Which side a bubble is on says who wrote it.
+  J.igRecent = (n = 30) => {
+    const m = ig.main(); if (!m) return { ok: false, err: "no Instagram chat is open" };
+    const mid = m.getBoundingClientRect().left + m.getBoundingClientRect().width / 2;
+    const out = [], seen = new Set();
+    for (const el of m.querySelectorAll('div[dir="auto"], span[dir="auto"]')) {
+      if (el.closest("header") || el.closest('[role="textbox"]') || el.querySelector('div[dir="auto"]')) continue;
+      const text = norm(el.innerText); if (!text || text.length > 600 || seen.has(el) ) continue;
+      seen.add(el);
+      const r = el.getBoundingClientRect(); if (!r.width) continue;
+      out.push({ me: r.left + r.width / 2 > mid + 40, text, y: r.top });
+    }
+    out.sort((a, b) => a.y - b.y);
+    return { ok: true, chat: ig.title(), messages: out.slice(-Math.max(1, Math.min(80, Number(n) || 30))).map(({ me, text }) => ({ me, text })) };
   };
   // ------------------------------------------------------------ calls (WhatsApp Web voice calls, Google Meet)
   const btn = (re) => deep("button,[role=button],[aria-label],[data-icon]").filter(vis).find((e) => re.test(label(e) || e.getAttribute("data-icon") || ""));
