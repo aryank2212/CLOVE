@@ -1,5 +1,13 @@
 # Changes
 
+## 0.2.1 · Orange, Instagram fixes (1 December 2026)
+Found by trying Instagram Web against the real site, which the test pages could not show:
+- **Opening a chat on Instagram** reported "couldn't open that chat" although it had opened (Instagram changes the address without loading a page, which the extension read as a navigation). It now looks at where the click landed.
+- **Chats with an older last message** ("Sun 19:28") were not listed; the open chat's name is now read from its header (the call buttons), so asking for a chat that is already open just works.
+- **Sending is safer.** `ig_send` refuses unless a chat is open (the inbox has boxes of its own, such as notes) and, when told who it is for, refuses if another chat is open. Auto-replies pass the sender's name.
+- **An updated extension replaces the copy a page already holds.** A tab opened before an update kept the old page script (same version number) and ignored new commands; the script now carries the build too.
+- Clove Hands 3.10.1.
+
 ## 0.2.0 · Orange (1 December 2026)
 
 ### Voice: wake word, mute word, observation mode

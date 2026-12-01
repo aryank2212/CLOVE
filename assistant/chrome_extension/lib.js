@@ -2,8 +2,10 @@
 // Works through open shadow roots; background.js runs it inside iframes too (J.fid = frame id).
 (() => {
   const V = 13;
-  if (window.__jv && window.__jv.v === V) return;
-  const J = (window.__jv = { v: V, n: (window.__jv && window.__jv.n) || 0, fid: (window.__jv && window.__jv.fid) || 0 });
+  // Same version AND same build of the extension: a tab that still holds an older copy of this file (the extension was updated
+  // while the page stayed open) is given the new one, whatever the version number says.
+  if (window.__jv && window.__jv.v === V && window.__jv.build === (window.__jvBuild || "")) return;
+  const J = (window.__jv = { v: V, build: window.__jvBuild || "", n: (window.__jv && window.__jv.n) || 0, fid: (window.__jv && window.__jv.fid) || 0 });
 
   // ------------------------------------------------------------ basics
   const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
@@ -631,27 +633,40 @@
     rows: () => {
       const links = deep('a[href^="/direct/t/"]').filter(vis);
       if (links.length) return links;
-      return deep('[role="button"],button').filter((e) => vis(e) && /[·•]\s*(\d+\s*[smhdw]\b|now|yesterday)/i.test(e.innerText || "")).slice(0, 60);
+      return deep('[role="button"],button').filter((e) => vis(e) && /[·•]\s*(\d+\s*[smhdw]\b|now|yesterday|[A-Z][a-z]{2,8}\s+\d{1,2}(:\d{2})?|\d{1,2}:\d{2})/.test(e.innerText || "")).slice(0, 60);
     },
     box: () => deep('[role="main"] div[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"][aria-label*="essage" i]')[0],
     main: () => document.querySelector('[role="main"]'),
     rowTitle: (r) => norm((r.innerText || "").split("\n").map(norm).filter(Boolean)[0] || ""),
     rowLast: (r) => (r.innerText || "").split("\n").map(norm).filter(Boolean).slice(1).join(" ").slice(0, 80),
-    title: () => {                                                  // the open thread's name: the header's first line
+    title: () => {                                                  // the open thread's name
       const m = ig.main(); if (!m) return "";
       const h = m.querySelector("header") || m.querySelector('[role="heading"]');
-      const line = h ? norm((h.innerText || "").split("\n").map(norm).filter(Boolean)[0] || "") : "";
-      return line;
+      let line = h ? norm((h.innerText || "").split("\n").map(norm).filter(Boolean)[0] || "") : "";
+      if (line) return line;
+      // Today's header has no <header>: it holds the call buttons and the chat's name; start from a button and climb to the name.
+      const skip = /^(audio call|video call|conversation information|back)$/i;
+      const btn = deep('[aria-label="Conversation information"],[aria-label="Audio Call"],[aria-label="Video Call"]', m).filter(vis)[0];
+      for (let p = btn, i = 0; p && p !== m && i < 6; p = p.parentElement, i++) {
+        const lines = (p.innerText || "").split("\n").map(norm).filter((x) => x && !skip.test(x));
+        if (lines.length) return lines[0];
+      }
+      return "";
     },
+    inThread: () => /^\/direct\/t\//.test(location.pathname),
   };
-  J.igState = () => ({ onIG: location.host.includes("instagram.com"), ready: ig.rows().length > 0, chat: ig.title() });
+  J.igState = () => ({ onIG: location.host.includes("instagram.com"), ready: ig.rows().length > 0, chat: ig.title(), inThread: ig.inThread(), hasBox: !!ig.box() });
   // Opens a thread by name; with no name, the newest one (Instagram lists the thread with the newest message first).
   J.igChat = async (name) => {
     if (!location.pathname.startsWith("/direct")) return { ok: false, err: "Instagram isn't on its messages page" };
+    const q = low(name || "");
+    if (q && ig.inThread() && (low(ig.title()) === q || fold(ig.title()) === fold(name))) {                // already in that chat
+      const bx = ig.box(); if (bx) bx.focus({ preventScroll: true });
+      return { ok: true, chat: ig.title() };
+    }
     let rows = [];
     for (let i = 0; i < 40 && !rows.length; i++) { rows = ig.rows(); if (!rows.length) await sleep(150); }
     if (!rows.length) return { ok: false, err: "Instagram's chat list isn't there: is it loaded and logged in?" };
-    const q = low(name || "");
     let pick = null;
     if (!q) pick = rows[0];
     else {
@@ -677,10 +692,13 @@
       return { name: ig.rowTitle(r), last: ig.rowLast(r) };
     }) };
   };
-  J.igSend = async (text) => {
+  J.igSend = async (text, to) => {
+    // Never into a box that is not a chat's: the inbox has note and search boxes too. A chat is open when the address says so.
+    if (!ig.inThread()) return { ok: false, err: "no Instagram chat is open: open one first (ig_chat)" };
     const box = ig.box();
     if (!box) return { ok: false, err: "no Instagram message box: open a chat first (ig_chat)" };
     const chat = ig.title();
+    if (to && chat && fold(chat) !== fold(to) && !fold(chat).startsWith(fold(to) + " ")) return { ok: false, err: `the open Instagram chat is "${chat}", not "${to}": nothing sent` };
     if (!(await typeInto(box, text, false))) return { ok: false, err: "couldn't type into the message box" };
     await sleep(120);
     J.press(box, "Enter");

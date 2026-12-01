@@ -415,7 +415,10 @@ class AutoReply:
             import instagram
             return await asyncio.to_thread(instagram.send, note.igsid, text)
         from browser_bridge import bridge
-        out = await bridge.call("ig_send" if note.platform == "Instagram" else "wa_send", timeout=50, text=text)
+        if note.platform == "Instagram":
+            out = await bridge.call("ig_send", timeout=50, text=text, name=note.sender)      # refuses if another chat is open
+        else:
+            out = await bridge.call("wa_send", timeout=50, text=text)
         if not out.startswith("sent"):
             log.warning("auto-reply not sent to %r: %r", note.sender, out[:120])
             return False

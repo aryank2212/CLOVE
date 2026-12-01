@@ -257,16 +257,18 @@ const FRAMED = new Set(["click", "hover", "drag", "check", "type", "clear", "has
 async function execIn(tabId, frameId, name, args) {
   const target = frameId ? { tabId, frameIds: [frameId] } : { tabId };
   args = args.map((a) => (a === undefined ? null : a));          // Chrome refuses 'undefined' as a script argument
+  const build = await buildHash();                                // part of the version: a changed lib.js replaces the copy a page holds
   const call = () => chrome.scripting.executeScript({
-    target, args: [name, args, frameId || 0, LIB_V],
-    func: async (n, a, fid, v) => {           // LIB_V comes in as an argument: this function runs in the page
-      if (!(window.__jv && window.__jv.v === v)) return "__NOLIB__";
+    target, args: [name, args, frameId || 0, LIB_V, build],
+    func: async (n, a, fid, v, bld) => {      // LIB_V and the build come in as arguments: this function runs in the page
+      if (!(window.__jv && window.__jv.v === v && window.__jv.build === bld)) return "__NOLIB__";
       window.__jv.fid = fid;
       return await window.__jv[n](...a);
     },
   });
   let [r] = await call();
   if (r && r.result === "__NOLIB__") {
+    await chrome.scripting.executeScript({ target, args: [build], func: (bld) => { window.__jvBuild = bld; } });
     await chrome.scripting.executeScript({ target, files: ["lib.js"] });
     [r] = await call();
   }
@@ -648,6 +650,14 @@ async function run(m) {
       if (!t) { t = await chrome.tabs.create({ url: "https://www.instagram.com/direct/inbox/", active: true }); await ready(t); }
       else if (!t.active) await focusTab(t);
       const r = await inPage(t, "igChat", [m.name || m.text || ""]);
+      if (r && r.navigated) {          // Instagram changes the address when a chat opens (no page load): the click worked, look at where it landed
+        for (let i = 0; i < 20; i++) {
+          await sleep(250);
+          let st = null; try { st = await inPage(t, "igState"); } catch { /* still changing */ }
+          if (st && st.inThread && st.hasBox) return `opened Instagram chat "${st.chat || m.name || "the newest chat"}"`;
+        }
+        throw new Error("clicked the chat but its message box didn't appear");
+      }
       if (!r || !r.ok) throw new Error(r && r.err || "couldn't open that chat");
       return `opened Instagram chat "${r.chat}"`;
     }
@@ -668,7 +678,7 @@ async function run(m) {
     case "ig_send": {     // send text in the thread that is open
       const t = await siteTab("https://www.instagram.com/direct/*");
       if (!t) throw new Error("Instagram messages aren't open");
-      const r = await inPage(t, "igSend", [m.text || ""]);
+      const r = await inPage(t, "igSend", [m.text || "", m.name || m.to || ""]);
       if (!r || !r.ok) throw new Error(r && r.err || "couldn't send");
       return `sent to ${r.chat || "the open chat"}: "${(m.text || "").slice(0, 60)}"`;
     }
