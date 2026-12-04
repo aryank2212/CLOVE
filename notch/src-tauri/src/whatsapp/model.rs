@@ -42,6 +42,9 @@ pub struct Message {
     /// Set by the gateway when the chat name came with the message.
     #[serde(skip)]
     pub chat_name: Option<String>,
+    /// CLOVE fork: where the gateway saved a voice note or audio (GOWA: relative to its folder), for CLOVE to transcribe.
+    #[serde(skip)]
+    pub audio: Option<String>,
 }
 
 impl Message {
@@ -57,6 +60,7 @@ impl Message {
             from_me: false,
             mentions_me: false,
             chat_name: None,
+            audio: None,
         }
     }
 }

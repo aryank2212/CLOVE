@@ -30,8 +30,9 @@ something (installing, deleting, restarting, using sudo, sending or buying on a 
 - **Sees your screen** when you ask ("what's this error?"), and knows which project your terminal is in.
 - **Looks after your machines**: health checks, logs and restarts on this PC and on servers you add over SSH.
 - **Dictation**: speak, and it types into any app. Start a sentence with "Clove" to talk to it instead.
-- **Clove Notch**: a small bar at the top of the screen showing what CLOVE and your coding agents are doing,
-  with Allow / Deny buttons for anything waiting for approval.
+- **Clove Notch** (Orange): a soft orange glow at the top of the screen that speaks in sentences, and lights the
+  whole screen edge when something is urgent (an approval that could break something, a call, CLOVE using your
+  Chrome), with Allow / Deny for anything waiting.
 - **Asks first.** A plan with steps appears for anything risky, and nothing happens until you approve it by
   voice, in the window, or on Clove Notch. This is enforced by the program, not left to the AI.
 
@@ -119,5 +120,5 @@ of CLOVE, which uses its own. Third-party notices: [NOTICE.md](NOTICE.md).
 - [Clove Notch](notch/README.md): what it is and how to build it.
 - [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-**Status**: early access, 0.1.0. Tested on one setup (Arch Linux with Hyprland and an NVIDIA GPU). Please report
+**Status**: early access, 0.2.0 "Orange". Tested on one setup (Arch Linux with Hyprland and an NVIDIA GPU). Please report
 what doesn't work in [Issues](https://github.com/aryank2212/CLOVE/issues).

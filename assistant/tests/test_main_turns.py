@@ -2,7 +2,9 @@
 and Clove' speaker is paused/stopped when talked over. Real time, synthetic speech, no network.
 Run: .venv/bin/python tests/test_main_turns.py"""
 import asyncio
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +14,9 @@ import logging
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+_TMP = tempfile.mkdtemp()                                           # not his real voiceprint: the test voice isn't his
+os.environ["CLOVE_VOICEPRINT"] = os.path.join(_TMP, "voice.npz")
+os.environ["CLOVE_SPEAKER_MODEL"] = os.path.join(_TMP, "none.onnx")
 import brain_gemini  # noqa: E402
 import config  # noqa: E402
 from tts import TTS  # noqa: E402

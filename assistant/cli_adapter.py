@@ -236,9 +236,16 @@ async def run_task(task: str, cli: str | None = None, workdir: str = "", timeout
             candidates = [c for c in candidates if c.endswith("@" + m)] + [c for c in candidates if not c.endswith("@" + m)]
         if not candidates:
             return RunResult("none", False, "", "no coding agent is installed and logged in (see AGENT_PRIORITY)")
+    import privacy
+    if privacy.offline():                 # local agents only (Qwen through Kilo/OpenCode), nothing in the cloud
+        candidates = [c for c in candidates if not c.split("@")[0].startswith(privacy.CLOUD_AGENTS)]
+        if not candidates:
+            return RunResult("none", False, "", "offline mode is on and no local agent is available")
     errors = []
     for cand in candidates:
         name, m = cand.split("@")
+        if name.startswith(privacy.CLOUD_AGENTS):
+            privacy.record("agent", name)
         for attempt in range(retries + 1):
             if on_try:
                 on_try(cand)

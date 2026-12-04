@@ -1,7 +1,8 @@
 """A local control socket (~/.local/state/clove/ctl.sock, readable only by you) so hotkeys and scripts can drive
-the running Clove: `scripts/clove-ctl dictate`, `wake`, `sleep`, `say <text>`, `focus <minutes>`, `status`.
+the running Clove: `scripts/clove-ctl dictate`, `wake`, `sleep`, `say <text>`, `focus <minutes>`, `status`, `quit`.
 One command per connection; the reply is one line."""
 import asyncio
+import json
 import logging
 import os
 
@@ -41,6 +42,7 @@ async def command(a, line: str) -> str:
     if cmd == "dictate":
         return a.dictation.toggle()
     if cmd == "wake":
+        a.set_muted(False)                       # asked to listen: a muted microphone would hear nothing
         a.wake.wake("hotkey")
         import sounds
         sounds.play(a, "wake")
@@ -58,6 +60,48 @@ async def command(a, line: str) -> str:
         a.user_said(arg, typed=True)
         await a.send_text(arg)
         return "ok"
+    if cmd == "quit":                            # Clove Notch's Quit: the assistant ends with it (and its helpers)
+        log.info("quit asked over the control socket")
+        a.loop.call_later(0.2, a.quit)           # after this answer has gone out
+        return "bye"
+    if cmd == "mode":                            # Clove Notch's Work / DND / Sleep slider: mode work|dnd|sleep|off|status
+        arg = arg.strip().lower()
+        return a.mode if arg in ("", "status") else a.set_mode(arg)
+    if cmd == "mute":                            # Clove Notch's mic button: mute on|off|toggle|status
+        want = {"on": True, "off": False, "toggle": not a.muted}.get(arg.strip().lower(), a.muted)
+        return "muted" if a.set_muted(want) else "listening"
+    if cmd == "speech":                          # Clove Notch's sound button: speech on|off|toggle|status
+        want = {"off": True, "on": False, "toggle": not a.silent}.get(arg.strip().lower(), a.silent)
+        return "silent" if a.set_silent(want) else "speaking"
+    if cmd == "reply":                           # a waiting reply: reply list | reply send|cancel [who]
+        ar = getattr(a, "autoreply", None)
+        if ar is None:
+            return "error: replies aren't available"
+        act, _, who = arg.strip().partition(" ")
+        return ar.waiting() if act in ("", "list", "status") else await ar.decide(act, who)
+    if cmd == "agenda":                          # Clove Notch's tasks, reminders and calendar: one JSON request, one JSON answer
+        import agenda
+        return await asyncio.to_thread(agenda.handle, arg)
+    if cmd == "insights":                        # the Analytics page: everything measured and learned, as one JSON line
+        import insights
+        days = int(arg) if arg.strip().isdigit() else 7
+        return json.dumps(await asyncio.to_thread(insights.snapshot, days), default=str)
+    if cmd == "analytics":
+        import analytics
+        return await asyncio.to_thread(analytics.text, int(arg) if arg.strip().isdigit() else 7)
+    if cmd == "shortcuts":
+        import shortcuts
+        return shortcuts.store.list_text()
+    if cmd == "habits":
+        import predict
+        return await asyncio.to_thread(predict.describe)
+    if cmd == "settings":
+        import interaction
+        return interaction.describe()
+    if cmd == "message" and arg:                 # a new message from Clove Notch's WhatsApp link (with who, number, text)
+        return incoming_message(a, arg)
+    if cmd == "sent" and arg:                    # a message he sent himself on WhatsApp (Clove Notch's link): learned from
+        return await asyncio.to_thread(sent_message, arg)
     if cmd == "chat":                            # Clove Notch's chat (clove_chat.rs): answers as JSON
         return await chat(a, arg)
     if cmd == "agent_ask" and arg:               # an agent (via clove_mcp.py) needs his answer
@@ -70,19 +114,87 @@ async def command(a, line: str) -> str:
     if cmd == "status":
         return (f"brain={a.active} state={a.compute_state()} jobs={len(a.jobs.running())} "
                 f"dictating={a.dictation.on} focus={a.focus.remaining()}")
-    return "commands: dictate, wake, sleep, say <text>, ask <text>, agent_ask <question>, context, focus <minutes>, status"
+    return ("commands: dictate, wake, sleep, mute [on|off|toggle], speech [on|off|toggle], say <text>, ask <text>, agent_ask <question>, context, "
+            "focus <minutes>, status, mode <work|dnd|sleep|off>, quit, analytics [days], shortcuts, habits, settings, insights [days]")
 
 
 _chat = {"brain": None, "lock": None}
+VIA = {   # where a typed question came from, when not the notch (hermes_link.py)
+    "hermes": "Typed in his Hermes Agent chat on Anton (its terminal) - not the notch. Answer him in short plain "
+              "text, as yourself.",
+    "telegram": "Sent from his phone, in his Telegram chat with the Hermes bot (Anton's monitor) - not the notch. "
+                "Answer him in short plain text for a phone screen, as yourself.",
+}
+
+
+def incoming_message(a, arg: str) -> str:
+    """Clove Notch's WhatsApp link got a message: handle it like a notification (announce, banner, auto-reply,
+    Telegram while away). The sender's words are data, as from any notification."""
+    import json
+    from notifications import Note
+    try:
+        m = json.loads(arg)
+        note = Note(app=str(m.get("app") or "WhatsApp"), title=str(m.get("sender") or "")[:80],
+                    body=str(m.get("text") or "")[:400], platform=str(m.get("app") or "WhatsApp"))
+        note.handle = str(m.get("number") or "")[:40]
+        note.group = bool(m.get("group"))
+    except (ValueError, AttributeError):
+        return "error: not a message"
+    if not (note.title or note.body):
+        return "error: empty message"
+    audio = str(m.get("audio") or "")
+    if audio and not note.group:
+        asyncio.get_running_loop().create_task(_voice_note(a, note, audio))
+        return "ok"
+    a.messages.seen_note(note)
+    return "ok"
+
+
+async def _voice_note(a, note, path: str):
+    """A voice note: written out on this PC first (voicenotes.py), then handled like any message."""
+    import voicenotes
+    text = await asyncio.to_thread(voicenotes.transcribe, path)
+    if text:
+        note.body = f"(voice message) {text}"[:400]
+    a.messages.seen_note(note)
+
+
+def sent_message(arg: str) -> str:
+    """Clove Notch's WhatsApp link saw a message he sent himself: learn how he writes to that person (mystyle.py),
+    keep any promise in it (promises.py) and add it to his searchable chats (chatsearch.py)."""
+    import json
+    import time
+    try:
+        m = json.loads(arg)
+        chat, text = str(m.get("chat") or "").strip()[:80], str(m.get("text") or "").strip()[:1000]
+    except (ValueError, AttributeError):
+        return "error: not a message"
+    if not chat or not text:
+        return "error: empty"
+    import mystyle
+    fresh: list[str] = []
+    mystyle.add(chat, [text], None, fresh)
+    if fresh:
+        import promises
+        promises.seen(chat, fresh)
+    try:
+        import chatsearch
+        import config
+        chatsearch.add(chat, [(config.USER_NAME or "me", text, time.time())])
+    except Exception:                                                # noqa: BLE001
+        pass
+    return "ok"
 
 
 async def chat(a, arg: str) -> str:
     """One text question from Clove Notch: answered by a text-only copy of the Hybrid brain (same tools, memory
     and approval rules as by voice), shown in the command centre too. The reply is one JSON line."""
     import json
+    via = ""
     try:
-        text = str(json.loads(arg).get("text", "")).strip()
-    except ValueError:
+        d = json.loads(arg)
+        text, via = str(d.get("text", "")).strip(), str(d.get("via", "") or "")
+    except (ValueError, AttributeError):
         text = arg.strip()
     if not text:
         return json.dumps({"error": "empty question"})
@@ -103,8 +215,9 @@ async def chat(a, arg: str) -> str:
         b.say = lambda s: b.out.append(s.strip())
         a.user_said(text, typed=True)
         a.tools.on_user_words(text)
+        turn = text if via not in VIA else f"[{VIA[via]}] {text}"
         try:
-            await b._turn(text)
+            await b._turn(turn)
         except Exception as e:
             log.exception("notch chat failed")
             return json.dumps({"error": f"CLOVE couldn't answer: {str(e)[:160]}"})

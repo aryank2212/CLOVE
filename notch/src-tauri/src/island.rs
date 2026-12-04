@@ -114,9 +114,19 @@ fn monitor_contains(m: &Monitor, x: f64, y: f64) -> bool {
         && y < (p.y + s.height as i32) as f64
 }
 
+/// Whether a point in logical pixels (the compositor's, as Hyprland reports the
+/// pointer) is on this display.
+fn monitor_contains_logical(m: &Monitor, x: f64, y: f64) -> bool {
+    let scale = m.scale_factor();
+    let (ox, oy) = logical_origin(m);
+    let s = m.size();
+    let (w, h) = (s.width as f64 / scale, s.height as f64 / scale);
+    x >= ox as f64 && x < ox as f64 + w && y >= oy as f64 && y < oy as f64 + h
+}
+
 /// A display's logical origin, the key `at:<x>,<y>` preferences are matched on.
 /// Names are no good for that: two monitors of the same model share one.
-fn logical_origin(m: &Monitor) -> (i32, i32) {
+pub(crate) fn logical_origin(m: &Monitor) -> (i32, i32) {
     let scale = m.scale_factor();
     let p = m.position();
     ((p.x as f64 / scale).round() as i32, (p.y as f64 / scale).round() as i32)
@@ -219,7 +229,7 @@ fn pick_display(pref: &str, displays: &[DisplayId]) -> Option<usize> {
 
 /// The display Clove Notch lives on: a chosen one, the primary one, or the one
 /// under the cursor.
-fn target_monitor(app: &AppHandle, pref: &str) -> Option<Monitor> {
+pub(crate) fn target_monitor(app: &AppHandle, pref: &str) -> Option<Monitor> {
     let monitors = app.available_monitors().ok()?;
     let ids: Vec<DisplayId> = monitors.iter().map(describe).collect();
     if let Some(i) = pick_display(pref, &ids) {
@@ -228,6 +238,13 @@ fn target_monitor(app: &AppHandle, pref: &str) -> Option<Monitor> {
     if pref == "cursor" {
         if let Some((cx, cy)) = cursor_physical() {
             if let Some(m) = monitors.iter().find(|m| monitor_contains(m, cx, cy)) {
+                return Some(m.clone());
+            }
+        }
+        // Linux can't read the cursor (Wayland), but Hyprland says where it is: without
+        // this the setting did nothing there and Clove Notch stayed on the primary display.
+        if let Some((lx, ly)) = platform::pointer_logical() {
+            if let Some(m) = monitors.iter().find(|m| monitor_contains_logical(m, lx, ly)) {
                 return Some(m.clone());
             }
         }

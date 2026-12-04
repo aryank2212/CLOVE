@@ -1,0 +1,53 @@
+"""What left this PC today, and a switch so that nothing does.
+
+Every call to a cloud service is counted (analytics kind "cloud"): the Gemini Live voice session, Gemini text models
+(answers, summaries, drafts, memory learning), embeddings, Google Search lookups, coding agents that run in the cloud
+(Claude, Codex, Gemini CLI) and Telegram. The Analytics page shows today's counts.
+
+Offline mode ("nothing leaves this PC"): the Qwen brain answers, and lookups, watches, embeddings, memory learning, reply
+drafts by model, Telegram forwarding and cloud coding agents are refused until it is turned off again.
+"""
+import time
+
+import analytics
+import interaction
+
+SERVICES = {"gemini-live": "Gemini voice (live session)", "gemini-text": "Gemini text models", "gemini-embed": "Gemini embeddings",
+            "google-search": "Google Search (live lookups)", "agent": "cloud coding agents", "telegram": "Telegram"}
+CLOUD_AGENTS = ("claude", "codex", "gemini", "copilot", "kilo-cloud")
+
+
+def record(service: str, detail: str = ""):
+    analytics.record("cloud", service, True, 0, detail[:80])
+
+
+def offline() -> bool:
+    return bool(interaction.get().get("offline", False))
+
+
+def refuse(what: str) -> str | None:
+    """None if allowed; otherwise the sentence to give instead."""
+    return f"error: offline mode is on, so {what} can't be used (nothing leaves this PC); say 'go online' to allow it" if offline() else None
+
+
+def today(now: float | None = None) -> dict[str, int]:
+    now = now or time.time()
+    lt = time.localtime(now)
+    start = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+    out: dict[str, int] = {}
+    for r in analytics.rows("cloud", since=start, limit=50_000):
+        out[r["name"]] = out.get(r["name"], 0) + 1
+    return out
+
+
+def text() -> str:
+    t = today()
+    mode = "Offline mode is ON: nothing leaves this PC." if offline() else "Offline mode is off."
+    if not t:
+        return f"Nothing has gone to a cloud service today. {mode}"
+    return "Sent today: " + ", ".join(f"{SERVICES.get(k, k)} {v}x" for k, v in sorted(t.items(), key=lambda kv: -kv[1])) + f". {mode}"
+
+
+def snapshot() -> dict:
+    return {"offline": offline(), "today": [{"service": SERVICES.get(k, k), "key": k, "count": v}
+                                            for k, v in sorted(today().items(), key=lambda kv: -kv[1])]}

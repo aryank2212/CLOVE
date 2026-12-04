@@ -326,6 +326,9 @@ unsafe extern "system" fn revoke_render_widget(hwnd: HWND, _: LPARAM) -> BOOL {
 
 /// WS_EX_NOACTIVATE keeps clicks from stealing focus; WS_EX_TOOLWINDOW keeps the
 /// island out of Alt-Tab.
+/// The Frame (Orange) is a plain transparent always-on-top window here; its page and set_ignore_cursor_events do the rest.
+pub fn make_frame_overlay(_win: &WebviewWindow) {}
+
 pub fn make_non_activating(win: &WebviewWindow) {
     let Some(hwnd) = hwnd_of(win) else { return };
     unsafe {
@@ -357,6 +360,11 @@ pub fn set_pointer_watch(_active: bool) {}
 
 /// `set_position` already places a Win32 window on the right display.
 pub fn pin_to_monitor(_win: &WebviewWindow, _x: i32, _y: i32) {}
+
+/// Linux only (Hyprland's socket); Windows reads the real cursor instead.
+pub fn pointer_logical() -> Option<(f64, f64)> {
+    None
+}
 
 // ── Session windows ("Open terminal") ─────────────────────────────────────────
 //

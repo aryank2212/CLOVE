@@ -11,6 +11,10 @@ log = logging.getLogger("clove.llm")
 async def hedged(client, models: list[str], contents, cfg: types.GenerateContentConfig | None = None,
                  hedge_s: float = 6.0, timeout: float = 45.0, on_try=None) -> tuple[str, str]:
     """Returns (model, text). Raises RuntimeError with every model's error if all of them fail."""
+    import privacy
+    if privacy.offline():
+        raise RuntimeError("offline mode is on: nothing leaves this PC")
+    privacy.record("gemini-text", "hedged")
     async def ask(model: str):
         r = await asyncio.wait_for(client.aio.models.generate_content(model=model, contents=contents, config=cfg),
                                    timeout)

@@ -31,8 +31,43 @@ def resolve(machine: str) -> str:
     raise ValueError(f"unknown machine {machine!r}; known: {', '.join(names())}")
 
 
+REACH_S = 600                    # how long the address that answered is used before the list is tried again
+_reach: dict[str, tuple[str, float]] = {}
+
+
+def hosts(machine: str) -> list[str]:
+    """Its addresses, in the order to try them (MACHINES: user@home|user@tailscale)."""
+    return [h.strip() for h in config.MACHINES[machine].split("|") if h.strip()]
+
+
+def key_opts() -> list[str]:
+    import os
+    return [o for k in config.SSH_KEYS if os.path.isfile(k) for o in ("-i", k)]
+
+
+def target(machine: str, probe=None) -> str:
+    """The address to use now: the first that answers (remembered for a while), else the first one."""
+    import time
+    hs = hosts(machine)
+    if len(hs) == 1:
+        return hs[0]
+    hit = _reach.get(machine)
+    if hit and hit[0] in hs and time.monotonic() - hit[1] < REACH_S:
+        return hit[0]
+    probe = probe or (lambda h: subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", *key_opts(), h, "true"],
+                                               capture_output=True, timeout=8).returncode == 0)
+    for h in hs:
+        try:
+            if probe(h):
+                _reach[machine] = (h, time.monotonic())
+                return h
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return hs[0]
+
+
 def ssh_argv(machine: str, script: str) -> list[str]:
-    return ["ssh", *SSH_OPTS, config.MACHINES[machine], "bash -c " + shlex.quote(REMOTE_PATH + script)]
+    return ["ssh", *SSH_OPTS, *key_opts(), target(machine), "bash -c " + shlex.quote(REMOTE_PATH + script)]
 
 
 def _sudo_password(machine: str) -> str:

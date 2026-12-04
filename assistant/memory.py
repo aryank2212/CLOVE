@@ -44,11 +44,13 @@ def _conn() -> sqlite3.Connection:
             CREATE TABLE IF NOT EXISTS digests(day TEXT PRIMARY KEY, text TEXT, n INTEGER);
             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS vectors(kind TEXT, ref INTEGER, vec BLOB, PRIMARY KEY(kind, ref));
+            CREATE TABLE IF NOT EXISTS prefs(key TEXT PRIMARY KEY, value TEXT, source TEXT, ts REAL);
         """)
-        try:
-            _db.execute("ALTER TABLE todos ADD COLUMN due TEXT")
-        except sqlite3.OperationalError:
-            pass                                                   # already there
+        for alter in ("ALTER TABLE todos ADD COLUMN due TEXT", "ALTER TABLE research ADD COLUMN secs REAL"):
+            try:
+                _db.execute(alter)
+            except sqlite3.OperationalError:
+                pass                                               # already there
         try:
             _db.executescript("""
                 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(text, tags, content='notes', content_rowid='id');
@@ -110,6 +112,13 @@ def forget(match: str) -> str:
     return f"forgot {len(rows)} note(s)" if rows else "nothing matched"
 
 
+def recent_notes(limit: int = 5) -> list[dict]:
+    """The latest things he told CLOVE to remember (or CLOVE learned): [{text, kind, at}], newest first."""
+    with _lock:
+        rows = _conn().execute("SELECT kind,text,ts FROM notes ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
+    return [{"text": r["text"][:200], "kind": r["kind"] or "fact", "at": r["ts"]} for r in rows]
+
+
 def recall(query: str, limit: int = 8) -> str:
     """Search notes, research, to-dos and past conversation for `query`."""
     out = []
@@ -128,6 +137,9 @@ def recall(query: str, limit: int = 8) -> str:
                              "ORDER BY ts DESC LIMIT 4", (like, like)).fetchall()
         todos = db.execute("SELECT * FROM todos WHERE text LIKE ? ORDER BY ts DESC LIMIT 5", (like,)).fetchall() if q else []
         turns = db.execute("SELECT * FROM turns WHERE text LIKE ? ORDER BY ts DESC LIMIT 5", (like,)).fetchall()
+    with _lock:
+        prefs = _conn().execute("SELECT * FROM prefs WHERE key LIKE ? OR value LIKE ? LIMIT 5", (like, like)).fetchall()
+    out += [f"PREFERENCE: {p['key']} -> {p['value']}" for p in prefs]
     out += [f"NOTE ({_ago(n['ts'])}): {n['text']}" for n in notes]
     out += [f"TODO [{t['status']}]: {t['text']}" for t in todos]
     out += [f"{r['kind'].upper()} #{r['id']} ({_ago(r['ts'])}) {r['topic'][:80]}: {(r['summary'] or '')[:300]}" for r in res]
@@ -143,10 +155,11 @@ _DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "su
 _MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
 
-def parse_due(text: str) -> str:
-    """'today', 'tomorrow', 'friday', 'in 3 days', 'next week', '25 oct', '2026-11-02' -> ISO date, or '' if not a date."""
+def parse_due(text: str, today: datetime.date | None = None) -> str:
+    """'today', 'tomorrow', 'friday', 'in 3 days', 'next week', '25 oct', '2026-11-02' -> ISO date, or '' if not a date.
+    `today` is the day it is counted from (the real one unless a caller says otherwise)."""
     t = (text or "").lower().strip(" .,")
-    today = datetime.date.today()
+    today = today or datetime.date.today()
     if t in ("today", "tonight", "eod", "end of day"):
         return today.isoformat()
     if t == "tomorrow":
@@ -249,7 +262,7 @@ def todo_done(match: str, undo: bool = False, remove: bool = False) -> str:
 
 
 # ---------------------------------------------------------------- jobs & research
-def save_job(kind: str, topic: str, result: str, status: str = "done") -> int:
+def save_job(kind: str, topic: str, result: str, status: str = "done", secs: float = 0.0) -> int:
     """Keep the whole result of a finished job. If it mentions a saved Markdown report, keep that text too."""
     full = result or ""
     for m in REPORT_PATH.finditer(result or ""):
@@ -259,8 +272,9 @@ def save_job(kind: str, topic: str, result: str, status: str = "done") -> int:
             break
     with _lock:
         db = _conn()
-        cur = db.execute("INSERT INTO research(kind,topic,summary,full,ts) VALUES (?,?,?,?,?)",
-                         (kind if status == "done" else kind + "-" + status, topic[:300], (result or "")[:1500], full, time.time()))
+        cur = db.execute("INSERT INTO research(kind,topic,summary,full,ts,secs) VALUES (?,?,?,?,?,?)",
+                         (kind if status == "done" else kind + "-" + status, topic[:300], (result or "")[:1500], full,
+                          time.time(), float(secs or 0)))
         db.commit()
         return cur.lastrowid
 
@@ -286,6 +300,146 @@ def get_research(query: str = "", rid: int = 0, limit_chars: int = 9000) -> str:
     full = row["full"] or row["summary"] or ""
     more = f"\n[truncated; {len(full)} chars in total - ask for a specific part]" if len(full) > limit_chars else ""
     return f"#{row['id']} {row['kind']} ({_ago(row['ts'])}) {row['topic']}\n{full[:limit_chars]}{more}"
+
+
+# ---------------------------------------------------------------- how he likes things (preferences)
+def prefer(key: str, value: str, source: str = "told") -> str:
+    """One preference ("editor" -> "VS Code"). What he TOLD you is never overwritten by what was only noticed."""
+    key = re.sub(r"\s+", " ", (key or "").strip().lower())[:40]
+    value = re.sub(r"\s+", " ", (value or "").strip())[:160]
+    if not key or not value:
+        return "error: a preference needs a topic and what he prefers"
+    with _lock:
+        db = _conn()
+        old = db.execute("SELECT * FROM prefs WHERE key=?", (key,)).fetchone()
+        if old and old["source"] == "told" and source != "told":
+            return "kept what he told me"
+        if old and old["value"].lower() == value.lower() and old["source"] == source:
+            return "already known"
+        db.execute("INSERT OR REPLACE INTO prefs(key,value,source,ts) VALUES (?,?,?,?)", (key, value, source, time.time()))
+        db.commit()
+    return f"noted: {key} -> {value}"
+
+
+def preferences() -> list[dict]:
+    with _lock:
+        return [dict(r) for r in _conn().execute("SELECT * FROM prefs ORDER BY source='told' DESC, ts DESC")]
+
+
+def unprefer(match: str) -> str:
+    m = (match or "").strip().lower()
+    if not m:
+        return "error: which preference?"
+    with _lock:
+        db = _conn()
+        rows = db.execute("SELECT key FROM prefs WHERE key LIKE ? OR lower(value) LIKE ?", (f"%{m}%", f"%{m}%")).fetchall()
+        for r in rows:
+            db.execute("DELETE FROM prefs WHERE key=?", (r["key"],))
+        db.commit()
+    return f"forgot {len(rows)} preference(s)" if rows else "no preference matched"
+
+
+# ---------------------------------------------------------------- what he did, and when (past tasks)
+def when_range(when: str, now: float | None = None) -> tuple[float, float] | None:
+    """'today', 'yesterday', 'this week', 'last week', 'last 3 days', 'monday', '2026-11-02' -> (from, to); None = any time."""
+    t = (when or "").strip().lower().strip(" .")
+    if t in ("", "any", "ever", "all", "all time", "anytime"):
+        return None
+    now = now if now is not None else time.time()
+    lt = time.localtime(now)
+    day0 = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+    if t == "today":
+        return day0, now + 1
+    if t == "yesterday":
+        return day0 - 86400, day0
+    monday = day0 - lt.tm_wday * 86400
+    if t in ("this week", "week"):
+        return monday, now + 1
+    if t == "last week":
+        return monday - 7 * 86400, monday
+    first = time.mktime((lt.tm_year, lt.tm_mon, 1, 0, 0, 0, 0, 0, -1))
+    if t in ("this month", "month"):
+        return first, now + 1
+    if t == "last month":
+        y, mth = (lt.tm_year, lt.tm_mon - 1) if lt.tm_mon > 1 else (lt.tm_year - 1, 12)
+        return time.mktime((y, mth, 1, 0, 0, 0, 0, 0, -1)), first
+    m = re.fullmatch(r"(?:the )?(?:last|past) (\d+) (hour|day|week)s?", t)
+    if m:
+        return now - int(m.group(1)) * {"hour": 3600, "day": 86400, "week": 7 * 86400}[m.group(2)], now + 1
+    if t in _DAYS:
+        back = (lt.tm_wday - _DAYS.index(t)) % 7
+        return day0 - back * 86400, day0 - back * 86400 + 86400
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", t)
+    if m:
+        try:
+            d = time.mktime((int(m.group(1)), int(m.group(2)), int(m.group(3)), 0, 0, 0, 0, 0, -1))
+            return d, d + 86400
+        except (ValueError, OverflowError):
+            return None
+    return None
+
+
+def past_tasks(query: str = "", when: str = "", limit: int = 8) -> str:
+    """What he and CLOVE finished: jobs, research, lookups, browser work. By words and/or when."""
+    rng = when_range(when)
+    lo, hi = rng if rng else (0.0, time.time() + 1)
+    q = _fts_query(query) if query.strip() else ""
+    like = f"%{query.strip()}%"
+    with _lock:
+        db = _conn()
+        if q and FTS[0]:
+            rows = db.execute("SELECT r.id,r.kind,r.topic,r.summary,r.ts,r.secs FROM research_fts f JOIN research r ON r.id=f.rowid "
+                              "WHERE research_fts MATCH ? AND r.ts>=? AND r.ts<? ORDER BY r.ts DESC LIMIT ?",
+                              (q, lo, hi, limit)).fetchall()
+        elif query.strip():
+            rows = db.execute("SELECT id,kind,topic,summary,ts,secs FROM research WHERE ts>=? AND ts<? AND (topic LIKE ? OR summary LIKE ?) "
+                              "ORDER BY ts DESC LIMIT ?", (lo, hi, like, like, limit)).fetchall()
+        else:
+            rows = db.execute("SELECT id,kind,topic,summary,ts,secs FROM research WHERE ts>=? AND ts<? ORDER BY ts DESC LIMIT ?",
+                              (lo, hi, limit)).fetchall()
+    span = f" {when}" if rng else ""
+    if not rows:
+        return f"Nothing finished{span}" + (f" about '{query}'" if query.strip() else "") + "."
+    out = []
+    for r in rows:
+        first = (r["summary"] or "").strip().splitlines()[0][:140] if (r["summary"] or "").strip() else ""
+        state = "" if "-" not in r["kind"] else f" [{r['kind'].split('-', 1)[1]}]"
+        took = f", {r['secs']:.0f}s" if r["secs"] else ""
+        out.append(f"#{r['id']} {time.strftime('%a %d %b %H:%M', time.localtime(r['ts']))}{took}{state} {r['topic'][:80]}"
+                   + (f" -> {first}" if first else ""))
+    return f"{len(rows)} finished{span}" + (f" about '{query}'" if query.strip() else "") + \
+        " (recall_research #id reads one in full):\n" + "\n".join(out)
+
+
+def conversation(when: str = "", query: str = "", limit: int = 40, now: float | None = None) -> str:
+    """What was said between him and CLOVE at a time ("monday morning", "yesterday", "last week"), optionally about
+    something. Morning/afternoon/evening/night narrow a day."""
+    t = (when or "").strip().lower()
+    part = None
+    for p, (a, b) in {"morning": (5, 12), "afternoon": (12, 17), "evening": (17, 22), "night": (20, 29)}.items():
+        if t.endswith(p) or t == f"this {p}" or t == "tonight" and p == "night":
+            part, t = (a, b), t[: -len(p)].strip() if t.endswith(p) else "today"
+            break
+    if t in ("this", "last", ""):
+        t = "today" if part else t
+    rng = when_range(t or "today", now)
+    if rng is None:
+        return f"error: I don't understand when '{when}' is"
+    lo, hi = rng
+    if part:
+        lo, hi = lo + part[0] * 3600, min(hi, lo + part[1] * 3600)
+    q = f"%{query.strip()}%"
+    with _lock:
+        rows = _conn().execute("SELECT role, text, ts FROM turns WHERE ts>=? AND ts<? AND text LIKE ? ORDER BY ts LIMIT ?",
+                               (lo, hi, q, max(1, min(limit, 200)))).fetchall()
+        digests = _conn().execute("SELECT day, text FROM digests WHERE day>=? AND day<=?",
+                                  (time.strftime("%Y-%m-%d", time.localtime(lo)), time.strftime("%Y-%m-%d", time.localtime(hi - 1)))).fetchall()
+    if not rows and not digests:
+        return f"Nothing was said {when or 'then'}" + (f" about '{query}'" if query.strip() else "") + "."
+    out = [f"{time.strftime('%a %H:%M', time.localtime(r['ts']))} {'He' if r['role'] == 'user' else 'You'}: {r['text'][:200]}" for r in rows]
+    if not rows:
+        out = [f"{d['day']} (summary): {d['text'][:600]}" for d in digests]
+    return f"Said {when or 'then'}" + (f" about '{query}'" if query.strip() else "") + ":\n" + "\n".join(out)
 
 
 # ---------------------------------------------------------------- conversation + focus
@@ -374,13 +528,22 @@ def _prune(db: sqlite3.Connection):
     pass            # superseded by tidy(); kept so older callers keep working
 
 
+def counts() -> dict:
+    """Sizes, for the Analytics page."""
+    with _lock:
+        db = _conn()
+        c = lambda t: db.execute(f"SELECT count(*) FROM {t}").fetchone()[0]       # noqa: E731
+        return {"notes": c("notes"), "todos_open": len(todo_rows("open")), "jobs": c("research"), "preferences": c("prefs"),
+                "turns": c("turns"), "mb": round((PATH.stat().st_size if PATH.exists() else 0) / 1e6, 1)}
+
+
 def stats() -> str:
     with _lock:
         db = _conn()
         c = lambda t: db.execute(f"SELECT count(*) FROM {t}").fetchone()[0]       # noqa: E731
         size = PATH.stat().st_size if PATH.exists() else 0
         return (f"memory.db {size / 1e6:.1f} MB (limit {_limit_bytes() / 1e9:.1f} GB, dynamic) | notes {c('notes')} | to-dos open "
-                f"{len(todo_rows('open'))} / done {len(todo_rows('done'))} | research+jobs {c('research')} | turns {c('turns')} | digests {c('digests')}")
+                f"{len(todo_rows('open'))} / done {len(todo_rows('done'))} | research+jobs {c('research')} | preferences {c('prefs')} | turns {c('turns')} | digests {c('digests')}")
 
 
 # ---------------------------------------------------------------- meaning-based recall (Gemini embeddings)
@@ -389,6 +552,10 @@ EMBED_MODEL, EMBED_DIM = "gemini-embedding-001", 768
 
 def _embed(client, texts: list[str], task: str):
     import numpy as np
+    import privacy
+    if privacy.offline():
+        raise RuntimeError("offline mode is on")
+    privacy.record("gemini-embed", str(len(texts)))
     from google.genai import types
     r = client.models.embed_content(model=EMBED_MODEL, contents=texts,
                                     config=types.EmbedContentConfig(task_type=task, output_dimensionality=EMBED_DIM))
@@ -458,8 +625,11 @@ LEARN_PROMPT = ("Below is a conversation between a user and his voice assistant 
                 "Not things done during this conversation, not things Clove did or will do, not vague ones like 'attend meeting' "
                 "without what/when, and nothing already on HIS TO-DO LIST. Write each to-do as a short command ('Renew passport'), "
                 "and put any deadline he gave into due (e.g. '2026-12-10', 'friday', 'tomorrow').\n"
+                "Prefs: how he likes things done, said outright or shown again and again ('keep answers short', 'uses Firefox for "
+                "banking', 'plays music on Spotify'). Each is a short topic (1-3 words: 'music', 'editor') and what he prefers. "
+                "Only clear ones; nothing already in ALREADY KNOWN.\n"
                 'Reply with JSON only: {"facts": ["full sentence", ...], "todos": [{"text": "...", "due": "today|tomorrow|friday|'
-                '2026-11-02|"}]}. Use empty lists if nothing qualifies.\n\nCONVERSATION:\n')
+                '2026-11-02|"}], "prefs": [{"key": "music", "value": "Spotify"}]}. Use empty lists if nothing qualifies.\n\nCONVERSATION:\n')
 
 
 def _new_only(client, items: list[str], existing: list[str], same: float = 0.86) -> list[str]:
@@ -493,7 +663,12 @@ async def learn(client, models: list[str]) -> str:
         return "not enough new conversation yet"
     convo = "\n".join(f"{'User' if r['role'] == 'user' else 'Clove'}: {r['text'][:300]}" for r in rows)
     with _lock:
-        known = [r["text"] for r in _conn().execute("SELECT text FROM notes ORDER BY ts DESC LIMIT 60")]
+        known = [r["text"] for r in _conn().execute("SELECT text FROM notes WHERE tags LIKE '%core%' OR kind='profile' "
+                                                    "ORDER BY id LIMIT 8")]
+        known += [r["text"] for r in _conn().execute("SELECT text FROM notes WHERE (tags NOT LIKE '%core%' OR tags IS NULL) "
+                                                     "AND kind!='profile' ORDER BY ts DESC LIMIT 52")]
+        # every profile note too, but only for the meaning check below (not sent to the model as a list)
+        profile_all = [r["text"] for r in _conn().execute("SELECT text FROM notes WHERE kind='profile'")]
     todo_now = [r["text"] for r in todo_rows("open")][:40]
     context = ("ALREADY KNOWN:\n" + ("\n".join(f"- {k}" for k in known) or "- (nothing)") +
                "\n\nHIS TO-DO LIST:\n" + ("\n".join(f"- {t}" for t in todo_now) or "- (empty)") + "\n\n")
@@ -506,8 +681,11 @@ async def learn(client, models: list[str]) -> str:
     facts = [f for f in data.get("facts", []) if isinstance(f, str) and 8 < len(f) < 300]
     todos = [t for t in data.get("todos", []) if isinstance(t, dict) and t.get("text") and len(str(t["text"]).split()) >= 2]
     # second line of defence against near-duplicates: compare meanings with what is already stored
-    facts = await asyncio.to_thread(_new_only, client, facts, known)
+    facts = await asyncio.to_thread(_new_only, client, facts, list(dict.fromkeys(known + profile_all)))
     todo_texts = await asyncio.to_thread(_new_only, client, [str(t["text"]) for t in todos], todo_now)
+    prefs = [p for p in data.get("prefs", []) if isinstance(p, dict) and isinstance(p.get("key"), str)
+             and isinstance(p.get("value"), str) and 2 < len(p["key"]) <= 40 and 2 < len(p["value"]) <= 160][:5]
+    prefs = [p for p in prefs if prefer(p["key"], p["value"], "learned").startswith("noted")]
     for f in facts:
         remember(f, "fact", "auto")
     for t in todos:
@@ -516,7 +694,7 @@ async def learn(client, models: list[str]) -> str:
     todos = [t for t in todos if str(t["text"]) in todo_texts]
     with _lock:
         _set_meta("learned_turn", str(rows[-1]["id"]))
-    return f"learned {len(facts)} facts and {len(todos)} to-dos"
+    return f"learned {len(facts)} facts and {len(todos)} to-dos" + (f" and {len(prefs)} preferences" if prefs else "")
 
 
 if __name__ == "__main__":
@@ -544,7 +722,12 @@ def prompt_block(max_notes: int = 25, short: bool = False) -> str:
     """Compact memory summary for the system prompt (also tells the model the tools to dig deeper)."""
     with _lock:
         db = _conn()
-        notes = db.execute("SELECT * FROM notes ORDER BY ts DESC LIMIT ?", (max_notes,)).fetchall()
+        # notes tagged "core" (his profile basics) are pinned, so a growing pile of learned facts never pushes them out
+        pin = db.execute("SELECT * FROM notes WHERE tags LIKE '%core%' ORDER BY id LIMIT ?",
+                         (max(3, max_notes // 3),)).fetchall()
+        rest = db.execute("SELECT * FROM notes WHERE tags NOT LIKE '%core%' OR tags IS NULL ORDER BY ts DESC LIMIT ?",
+                          (max(0, max_notes - len(pin)),)).fetchall()
+        notes = list(pin) + list(rest)
         research = db.execute("SELECT id,kind,topic,ts FROM research ORDER BY ts DESC LIMIT ?", (2 if short else 6,)).fetchall()
         turns = [] if short else db.execute("SELECT role,text FROM turns ORDER BY id DESC LIMIT 8").fetchall()[::-1]
     todos = todo_rows("open")
@@ -555,6 +738,10 @@ def prompt_block(max_notes: int = 25, short: bool = False) -> str:
     if research:
         lines.append("Recent work you did for him (full text is stored; use recall_research to read it all out):\n"
                      + "\n".join(f"- #{r['id']} {r['topic'][:70]} ({_ago(r['ts'])})" for r in research))
+    prefs = preferences()[:14]
+    if prefs:
+        lines.append("How he likes things (follow these without being asked):\n"
+                     + "\n".join(f"- {p['key']}: {p['value']}" for p in prefs))
     focus = get_focus()
     if focus:
         lines.append("What he was last doing: " + "; ".join(f"{k}: {v}" for k, v in focus.items()))

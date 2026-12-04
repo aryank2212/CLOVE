@@ -335,6 +335,35 @@ pub fn left_button_down() -> bool {
     false
 }
 
+/// Where the pointer is, in the compositor's logical pixels, for "Display under
+/// the cursor". Wayland gives no app the global pointer, but Hyprland says where
+/// it is on its control socket (`j/cursorpos` → {"x": 1910, "y": 609}). None on
+/// other compositors, and the setting falls back to the primary display.
+pub fn pointer_logical() -> Option<(f64, f64)> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+    let paths = runtime
+        .map(|r| format!("{r}/hypr/{sig}/.socket.sock"))
+        .into_iter()
+        .chain(std::iter::once(format!("/tmp/hypr/{sig}/.socket.sock")));
+    for path in paths {
+        let Ok(mut s) = UnixStream::connect(&path) else { continue };
+        let _ = s.set_read_timeout(Some(Duration::from_millis(150)));
+        let _ = s.set_write_timeout(Some(Duration::from_millis(150)));
+        if s.write_all(b"j/cursorpos").is_err() {
+            continue;
+        }
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+        return Some((v.get("x")?.as_f64()?, v.get("y")?.as_f64()?));
+    }
+    None
+}
+
 // ── Island window ─────────────────────────────────────────────────────────────
 
 /// The few gtk-layer-shell calls we need, straight from the C library.
@@ -464,6 +493,52 @@ pub fn make_non_activating(win: &WebviewWindow) {
     crate::log::line("the notch is a layer-shell overlay");
 }
 
+/// The Frame's window (Orange): a layer surface on all four edges, over everything, that never takes the
+/// keyboard or the mouse. Without layer-shell it is a plain always-on-top window with an empty input region.
+/// Like the notch it must be set up before it is first shown.
+pub fn make_frame_overlay(win: &WebviewWindow) {
+    let Ok(gw) = win.gtk_window() else { return };
+    let wanted = layer_shell_wanted();
+    let supported = unsafe { layer::gtk_layer_is_supported() } != 0;
+    gw.set_accept_focus(false);
+    if !wanted || !supported || gw.is_realized() {
+        gw.set_keep_above(true);
+        gw.connect_map_event(|w, _| {
+            apply_input_region(w, Some((0.0, 0.0, 0.0, 0.0)));
+            gtk::glib::Propagation::Proceed
+        });
+        return;
+    }
+    gw.set_titlebar(None::<&gtk::Widget>);
+    let ptr = gtk_window_ptr(&gw);
+    unsafe {
+        layer::gtk_layer_init_for_window(ptr);
+        layer::gtk_layer_set_namespace(ptr, c"clove-frame".as_ptr());
+        layer::gtk_layer_set_layer(ptr, layer::LAYER_OVERLAY);
+        for edge in [layer::EDGE_LEFT, layer::EDGE_RIGHT, layer::EDGE_TOP, layer::EDGE_BOTTOM] {
+            layer::gtk_layer_set_anchor(ptr, edge, 1);
+        }
+        // -1: cover the whole display, panels included.
+        layer::gtk_layer_set_exclusive_zone(ptr, -1);
+        layer::gtk_layer_set_keyboard_mode(ptr, layer::KEYBOARD_NONE);
+    }
+    // The same first-paint fix as the notch: unmap and map once after the first map. And nothing takes the mouse.
+    let remapped = std::cell::Cell::new(false);
+    gw.connect_map_event(move |w, _| {
+        apply_input_region(w, Some((0.0, 0.0, 0.0, 0.0)));
+        if !remapped.replace(true) {
+            let w = w.clone();
+            gtk::glib::idle_add_local_once(move || {
+                w.hide();
+                w.show_all();
+                apply_input_region(&w, Some((0.0, 0.0, 0.0, 0.0)));
+            });
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    crate::log::line("the frame is a layer-shell overlay");
+}
+
 thread_local! {
     /// Clove Notch's GTK window, for the pointer watch (GTK main thread only).
     static ISLAND_GTK: std::cell::RefCell<Option<gtk::ApplicationWindow>> =
@@ -487,6 +562,33 @@ static WATCH_RUNNING: AtomicBool = AtomicBool::new(false);
 fn watch_pointer_leave(win: &WebviewWindow) {
     let _ = POINTER_WIN.set(win.clone());
     start_pointer_watch();
+    watch_hyprland_focus(win.clone());
+}
+
+/// CLOVE fork: a click outside Clove Notch should fold it. A layer surface never hears clicks elsewhere, but on
+/// Hyprland a click on another window (or the desktop) moves the focus, and Hyprland says so on its event socket
+/// (`activewindowv2>>`). Each change goes to the page as `focus-elsewhere`; the page folds only while the pointer
+/// is outside and nothing in Clove Notch is being typed into. Elsewhere (no Hyprland) nothing runs.
+fn watch_hyprland_focus(win: WebviewWindow) {
+    let (Ok(runtime), Ok(sig)) = (std::env::var("XDG_RUNTIME_DIR"), std::env::var("HYPRLAND_INSTANCE_SIGNATURE")) else {
+        return;
+    };
+    let path = std::path::PathBuf::from(runtime).join("hypr").join(sig).join(".socket2.sock");
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        use tauri::Emitter;
+        loop {
+            if let Ok(stream) = std::os::unix::net::UnixStream::connect(&path) {
+                for line in std::io::BufReader::new(stream).lines() {
+                    let Ok(line) = line else { break };
+                    if line.starts_with("activewindowv2>>") {
+                        let _ = win.emit("focus-elsewhere", ());
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));     // Hyprland restarted: try again
+        }
+    });
 }
 
 /// Starts or parks the pointer watch. Called with Clove Notch's collapsed state;

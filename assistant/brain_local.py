@@ -164,7 +164,7 @@ class LocalBrain:
             from tts import TTS
             t0 = time.monotonic()
             if self.stt is None:
-                self.stt = await asyncio.to_thread(STT, vocabulary())
+                self.stt = await asyncio.to_thread(STT.shared, vocabulary())
             if self.tts is None:
                 self.tts = await asyncio.to_thread(TTS)
             log.info("speech models ready in %.1fs", time.monotonic() - t0)
@@ -264,7 +264,8 @@ class LocalBrain:
         self._trim()
 
     async def greet(self):
-        self.say("Qwen here, sir.")
+        import interaction
+        self.say(interaction.adorn("Qwen here, sir."))
 
     async def reconnect(self):
         """Switch the Kokoro voice for Clove/Rose without restarting the whole brain."""
@@ -365,7 +366,12 @@ class LocalBrain:
         a = self.a
         try:
             if kind == "audio":
+                import voicegate
+                media = getattr(a, "media", None)
+                if await asyncio.to_thread(voicegate.allow, payload, bool(media and media.playing), True) != "owner":
+                    return                                    # not his voice, or music: not a request
                 t0 = time.monotonic()
+                self._reply_t0 = a.await_since or t0             # the end of his words: reply speed is timed from here
                 text = await asyncio.to_thread(self.stt.transcribe, payload)
                 log.info("heard (%.1fs audio, %.2fs stt): %r", len(payload) / IN_RATE / 2, time.monotonic() - t0, text)
                 if not text:
@@ -401,7 +407,7 @@ class LocalBrain:
         self.learning_skip = False
         if not note:
             self.request_text = content
-        if not note and (quick := await fastpath.handle(self, content)):
+        if not note and not self.a.muted and (quick := await fastpath.handle(self, content)):
             self._remember(content, quick)
             return
         if not note:
@@ -537,8 +543,13 @@ class LocalBrain:
             if gen != self.voice_gen or a.mute_output:
                 continue
             pcm = await asyncio.to_thread(self.tts.synth, text)
-            if gen != self.voice_gen or a.mute_output or not pcm:
+            if gen != self.voice_gen or a.mute_output or a.muted or not pcm:
                 continue
+            if getattr(self, "_reply_t0", 0):                 # the first sound of this reply
+                import analytics
+                analytics.record("reply", "hybrid" if type(self).__name__ == "HybridBrain" else "qwen", True,
+                                 (time.monotonic() - self._reply_t0) * 1000, "voice")
+                self._reply_t0 = 0.0
             a.last_audio = time.monotonic() + len(pcm) / 2 / 24000
             if a.speaker:
                 a.speaker.write(pcm)

@@ -1,6 +1,53 @@
 # Changes
 
-## 0.2.0 (not released yet)
+## 0.2.1 · Orange, Instagram fixes (1 December 2026)
+Found by trying Instagram Web against the real site, which the test pages could not show:
+- **Opening a chat on Instagram** reported "couldn't open that chat" although it had opened (Instagram changes the address without loading a page, which the extension read as a navigation). It now looks at where the click landed.
+- **Chats with an older last message** ("Sun 19:28") were not listed; the open chat's name is now read from its header (the call buttons), so asking for a chat that is already open just works.
+- **Sending is safer.** `ig_send` refuses unless a chat is open (the inbox has boxes of its own, such as notes) and, when told who it is for, refuses if another chat is open. Auto-replies pass the sender's name.
+- **An updated extension replaces the copy a page already holds.** A tab opened before an update kept the old page script (same version number) and ignored new commands; the script now carries the build too.
+- Clove Hands 3.10.1.
+
+## 0.2.0 · Orange (1 December 2026)
+
+### Voice: wake word, mute word, observation mode
+- Say **"wake up"** in any sentence and CLOVE wakes (it unmutes her and she does anything else the sentence asked). Say **"mute"** on its own ("Clove, mute", "mute yourself") and she mutes. Both are read on this PC, in your voice.
+- **Muted is observation mode.** It looks and sounds muted (no sound, no captions, the notch says muted), but CLOVE still hears you, learns from it and thinks of replies nobody hears. She does no tasks and a "yes" is not taken as approval. What came in while muted is told once on wake. Preferences > "Observe while muted" turns this off, and mute is deaf again.
+- **Waits through pauses** is a setting now (Preferences: quick, normal, patient).
+- **"What did you pick up while I was muted?"**: a recap by topic. The Today page also shows **Heard while muted** (with Clear), **Learned lately** and **Tomorrow**.
+- **Your own words**: "learn the word Jellyfin", "when you hear Clowe I mean Clove". Fixes apply to what she heard at once.
+- **Instagram replies like WhatsApp**: a DM that only came as a notification is answered through Instagram Web in Chrome. Nothing is sent if the opened chat is not the sender's, or if his own message is the last one.
+- **"Open Instagram" just opens it.** She no longer hunts the screen or says there is no such app: websites like Instagram, YouTube and Gmail open in Chrome, "Instagram inbox" opens the inbox, and "reply on Instagram" opens the chat and sends.
+- **Speaker-aware microphone.** CLOVE listens to what goes to the speakers (the output's monitor, in memory only) and an echo canceller takes it out of what the microphone hears, so a video's talking, lyrics or a call's other side are not taken for you. Your own voice stays, even over the sound. About 14 dB of the sound is gone within seconds on this PC. Preferences > "Speaker-aware microphone" (or SPEAKER_AWARE=off) turns it off.
+- **A stronger Chrome extension (Clove Hands 3.10).**
+  - Finding things: clicks and typing find the closest match when the exact words aren't there (a typo, accents, symbols, the words in another order), and say "closest match". A message box with no name is the composer; a search box with no name is the search input. When nothing matches, the error lists what is nearest.
+  - Staying connected: a heartbeat notices a dead link and reconnects at once; pages wake the extension's sleeping worker as you look at them (wake.js); a reconnect attempt that hangs is dropped. CLOVE waits up to 35 s for a sleeping extension (it used to give up after 15 s and then refuse for a minute), and a read or open that was cut off by a restart is asked again, while a click is never repeated.
+  - Staying current: CLOVE compares a fingerprint of the extension's files with the folder, so a change that kept the version number is loaded too, once per build (no reload loops). Chrome had been running an old copy from another folder; it now loads this one.
+  - WhatsApp and Instagram Web: found by what things are called and where they sit when their markup changes (chat list on the left, the composer lowest on the right, Instagram's chats are buttons with a time); a name with emoji or brackets finds its chat, and a chat that is not the one asked for is never written to; with two tabs of one site the one in front is used; "No tab with id" is retried once. `ig_inbox` lists the inbox without opening a chat, so nobody is told it was seen.
+  - One permanent folder: Clove Hands is copied to `~/.local/share/clove/chrome_extension` and kept equal to the checkout, so Chrome keeps working when a checkout moves, is merged, or sits on a drive that mounts late. `assistant/install_extension.sh` sets it up once (Chrome insists on a click); CLOVE says so until Chrome uses it.
+- **Quieter reconnects**: CLOVE starts the next voice session herself in a quiet moment, before Gemini ends this one mid-sentence.
+- CLOVE waits longer through pauses (TURN_PATIENCE) and ignores "don't mute yourself".
+
+**Orange is a new Clove Notch.** The old island (pills, cards, a character, a hub bar) is replaced by something
+that only speaks when it has something to say, and gets out of the way the rest of the time.
+
+- **A glow and a sentence.** At rest there is only a thin orange edge at the top of the screen, fading into dark.
+  Everything CLOVE says appears as one plain sentence under it: replies, messages, a coding agent that finished, a
+  job that ended, a server that is down. Move the cursor to the top edge for the time, the date, what is live and
+  Mute / Open CLOVE.
+- **The Frame.** When it is urgent, the whole screen edge glows: amber for an urgent approval (restarting,
+  deleting, `sudo`, a force push, anything CLOVE's own plans ask for), green for a call, orange while CLOVE is
+  using your Chrome. It is its own click-through window, so it never gets in the way of what is under it. Routine
+  approvals stay quiet: the sentence, the command, Deny and Allow.
+- **Timers are a paper tag** that swings down with the time, then goes.
+- **Listening is one small line** at the top: what CLOVE hears.
+- **CLOVE says when it is driving your browser** (`assistant/browser_bridge.py` now tells the notch while it
+  clicks, types or opens pages, and when it lets go six quiet seconds later), with Take over and Stop.
+- **Removed from the notch window**: the pill row and the live cards, the chat and drop zone, Spotify and
+  the agenda, GitHub and the usage pages, the phone link, the circle of unread apps and the wardrobe. They were
+  upstream's and no longer fit one notch that stays quiet. The CLOVE window still has Assistant, Activity,
+  Systems and Preferences, and the old code stays in `notch/src` for the CLOVE window and for upstream merges.
+- **CLOVE's colours and type are unchanged** (`docs/DESIGN.md`).
 
 - **The CLOVE island is now Clove Notch**, everywhere you see or type it: the app and its settings, the commands
   `clove-notch` and `clove-notch-hook`, the `notch/` folder, and the folders in `~/.config` and `~/.local/share`.
