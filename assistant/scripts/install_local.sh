@@ -8,7 +8,9 @@ OPT="$HOME/.local/opt/ollama"
 if [ ! -x "$OPT/bin/ollama" ]; then
   echo "==> downloading Ollama $VER"
   mkdir -p "$OPT" && cd "$HOME/.local/opt"
-  curl -fL --retry 3 -o ollama.tar.zst "https://github.com/ollama/ollama/releases/download/$VER/ollama-linux-amd64.tar.zst"
+  case "$(uname -m)" in aarch64|arm64) arch=arm64;; *) arch=amd64;; esac
+  command -v zstd >/dev/null || { echo "needs zstd to unpack Ollama: install the zstd package first" >&2; exit 1; }
+  curl -fL --retry 3 -o ollama.tar.zst "https://github.com/ollama/ollama/releases/download/$VER/ollama-linux-$arch.tar.zst"
   tar --zstd -xf ollama.tar.zst -C "$OPT" && rm -f ollama.tar.zst
 fi
 mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user"
@@ -33,8 +35,12 @@ RestartSec=3
 [Install]
 WantedBy=default.target
 U
-systemctl --user daemon-reload
-systemctl --user enable --now ollama.service
+if systemctl --user show-environment >/dev/null 2>&1; then
+  systemctl --user daemon-reload
+  systemctl --user enable --now ollama.service
+else                                     # no systemd user session: CLOVE starts `ollama serve` itself when needed
+  (OLLAMA_HOST=127.0.0.1:11434 setsid "$OPT/bin/ollama" serve >/dev/null 2>&1 &)
+fi
 for _ in $(seq 1 30); do curl -fs http://127.0.0.1:11434/api/version >/dev/null && break; sleep 1; done
 echo "==> ollama $(ollama --version | tail -1); pulling $MODEL"
 ollama pull "$MODEL"

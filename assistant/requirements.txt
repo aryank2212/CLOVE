@@ -1,13 +1,19 @@
+# CLOVE's Python packages, for Linux (any distribution) and Windows. The installers (install.sh, install.ps1) add
+# requirements-gpu.txt too when an NVIDIA GPU is present.
 google-genai>=2.32
 websockets>=16
 sounddevice>=0.5
 numpy>=2
 python-dotenv>=1
 pillow>=11
-python-xlib>=0.33
-# local Qwen brain (see scripts/install_local.sh):
+python-xlib>=0.33; sys_platform == "linux"
+# Windows: the volume (pycaw, comtypes) and process details (psutil) that Linux gets from its own tools
+pycaw>=20240210; sys_platform == "win32"
+comtypes>=1.4; sys_platform == "win32"
+psutil>=6; sys_platform == "win32"
+# local Qwen brain and on-device speech (see scripts/install_local.sh); they run on the CPU without a GPU
 ollama>=0.6
-faster-whisper>=1.2
-kokoro-onnx>=0.4
-nvidia-cublas-cu12
-nvidia-cudnn-cu12>=9,<10
+# Their speech libraries (onnxruntime, kokoro-onnx) have no builds for Python 3.15 yet, so there they're left out and
+# CLOVE talks through Gemini only; install.sh picks an older Python (python3.14 … 3.11) when one is installed.
+faster-whisper>=1.2; python_version < "3.15"
+kokoro-onnx>=0.4; python_version < "3.15"

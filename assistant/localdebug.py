@@ -14,7 +14,6 @@ import asyncio
 import logging
 import os
 import re
-import signal
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -22,6 +21,7 @@ from pathlib import Path
 
 import analytics
 import config
+import plat
 
 log = logging.getLogger("clove.localdebug")
 LOG_DIR = Path(os.environ.get("CLOVE_DEBUG_DIR") or config.STATE_DIR / "debug")
@@ -248,13 +248,10 @@ async def run(command: str, cwd: str = "", timeout: int = 300) -> Report:
         await asyncio.wait_for(asyncio.gather(drain(), proc.wait()), timeout)
     except asyncio.TimeoutError:
         timed_out = True
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-            await asyncio.sleep(1.5)
-            if proc.returncode is None:
-                os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        plat.kill_tree(proc.pid)
+        await asyncio.sleep(1.5)
+        if proc.returncode is None:
+            plat.kill_tree(proc.pid, force=True)
         try:
             await asyncio.wait_for(proc.wait(), 5)
         except asyncio.TimeoutError:
@@ -367,13 +364,27 @@ def _pids(target: str) -> list[int]:
         return [int(t)] if _alive(int(t)) else []
     if not re.fullmatch(r"[\w .:/+-]{2,80}", t):
         return []
-    r = subprocess.run(["pgrep", "-f", "-u", str(os.getuid()), t], capture_output=True, text=True, timeout=5)
     me = {os.getpid(), os.getppid()}
+    if plat.IS_WINDOWS:
+        return [p for p in _windows_pids(t) if p not in me]
+    r = subprocess.run(["pgrep", "-f", "-u", str(os.getuid()), t], capture_output=True, text=True, timeout=5)
     return [int(p) for p in r.stdout.split() if p.isdigit() and int(p) not in me]
+
+
+def _windows_pids(words: str) -> list[int]:
+    """Processes whose command line contains `words` (pgrep -f for Windows); psutil when it is there."""
+    try:
+        import psutil
+        return [p.pid for p in psutil.process_iter(["cmdline"])
+                if words.lower() in " ".join(p.info.get("cmdline") or []).lower()]
+    except ImportError:
+        return []
 
 
 def _alive(pid: int) -> bool:
     """Running, and not a finished process waiting for its parent to collect it (a zombie)."""
+    if plat.IS_WINDOWS:
+        return plat.pid_alive(pid)
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
     except OSError:

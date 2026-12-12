@@ -7,12 +7,14 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
 import config
+import plat
 import fastpath
 from audio import IN_RATE
 from jobs import Job
@@ -105,7 +107,8 @@ class LocalBrain:
             return self._avail
         why = ""
         if any(importlib.util.find_spec(m) is None for m in ("ollama", "faster_whisper", "kokoro_onnx")):
-            why = "Python packages missing (pip install -r requirements.txt)"
+            why = ("Python packages missing (pip install -r requirements.txt)" if sys.version_info < (3, 15) else
+                   "on-device speech needs Python 3.14 or older; install python3.14 and run install.sh again")
         elif not (shutil.which("ollama") or (Path.home() / ".local/bin/ollama").exists()):
             why = "Ollama isn't installed (run scripts/install_local.sh)"
         else:
@@ -131,10 +134,9 @@ class LocalBrain:
                 return False
         if await asyncio.to_thread(up):
             return
-        if subprocess.run(["systemctl", "--user", "start", "ollama"], capture_output=True).returncode != 0:
-            exe = shutil.which("ollama") or str(Path.home() / ".local/bin/ollama")
-            subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
+        if not plat.start_user_service("ollama"):
+            import ollama_ctl
+            plat.detach([ollama_ctl.ollama_exe(), "serve"])
         for _ in range(60):
             if await asyncio.to_thread(up):
                 return

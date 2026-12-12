@@ -297,18 +297,8 @@ def local_system_prompt() -> str:
 
 def this_pc() -> str:
     """What this PC runs, read once: the distribution, its package manager, the desktop and the session type."""
-    import os
-    import platform
-    from desktop import system_package_manager
-    try:
-        rel = platform.freedesktop_os_release()
-        distro = rel.get("PRETTY_NAME") or rel.get("NAME", "Linux")
-    except OSError:
-        distro = "Linux"
-    pm = system_package_manager()
-    desk = os.environ.get("XDG_CURRENT_DESKTOP", "") or "unknown desktop"
-    session = os.environ.get("XDG_SESSION_TYPE", "") or ("wayland" if os.environ.get("WAYLAND_DISPLAY") else "")
-    return f"{distro}{', packages with ' + pm if pm else ''}, {desk}{' on ' + session.title() if session else ''}"
+    import plat
+    return plat.describe()
 
 
 def _machines() -> str:
@@ -338,7 +328,8 @@ def vocabulary() -> str:
     """Names Whisper should expect, so it spells them right instead of guessing. Whisper keeps only the END of a long
     prompt (about 220 tokens), so his own names (vocabulary.txt) come last, after the general ones."""
     own = personal_vocabulary()
-    base = (f"CLOVE, Clove, {config.USER_NAME + ", " if config.USER_NAME else ""}Claude, Gemini, Qwen, Chrome, GitHub, "
+    user = config.USER_NAME + ", " if config.USER_NAME else ""          # (outside the f-string: Python 3.11 needs that)
+    base = (f"CLOVE, Clove, {user}Claude, Gemini, Qwen, Chrome, GitHub, "
             "LeetCode, DSA, Python, terminal, YouTube, WhatsApp, Spotify, VS Code, docker, git.")
     names = f" Names: {', '.join(own)}." if own else ""
     marks = f" Bookmarks: {_bookmark_names(6)}."

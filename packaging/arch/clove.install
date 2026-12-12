@@ -1,0 +1,6 @@
+post_install() {
+  echo "CLOVE is installed. Each person who uses it runs:  clove --setup"
+}
+post_upgrade() {
+  echo "CLOVE updated. Its Python packages refresh the next time you start it."
+}

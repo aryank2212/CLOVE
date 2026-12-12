@@ -1,0 +1,45 @@
+# CLOVE for Arch Linux and its family (EndeavourOS, Manjaro, CachyOS, Garuda).
+# Build from a checkout:   cd packaging/arch && makepkg -si
+# (The release workflow also builds an Arch package with nfpm; this PKGBUILD is the native way, e.g. for the AUR.)
+pkgname=clove
+pkgver=0.3.0
+pkgrel=1
+pkgdesc="CLOVE, a voice assistant that runs your computer"
+arch=('x86_64' 'aarch64')
+url="https://github.com/aryank2212/CLOVE"
+license=('AGPL-3.0-only')
+depends=('python' 'portaudio' 'libnotify' 'xdg-utils' 'libpulse' 'webkit2gtk-4.1' 'gtk3' 'gtk-layer-shell')
+makedepends=('git' 'cargo' 'npm')
+optdepends=('wl-clipboard: clipboard on Wayland'
+            'xclip: clipboard on X11'
+            'wtype: typing on wlroots desktops (Hyprland, Sway)'
+            'ydotool: typing on GNOME and KDE Wayland'
+            'xdotool: typing and windows on X11'
+            'grim: screenshots on Hyprland and Sway'
+            'playerctl: media control'
+            'python-gobject: GNOME screenshots'
+            'bluez-utils: lock the screen when your phone leaves'
+            'ollama: the local Qwen brain')
+install=clove.install
+source=()
+
+_root() { cd "$startdir/../.." && pwd; }
+
+build() {
+  cd "$(_root)/notch"
+  npm ci --no-audit --no-fund
+  npx tauri build --no-bundle
+}
+
+package() {
+  local root; root="$(_root)"
+  install -d "$pkgdir/opt/clove"
+  git -C "$root" archive --format=tar HEAD assistant LICENSE README.md | tar -x -C "$pkgdir/opt/clove"
+  rm -rf "$pkgdir/opt/clove/assistant/tests"
+  install -Dm755 "$root/packaging/linux/clove" "$pkgdir/usr/bin/clove"
+  install -Dm644 "$root/packaging/linux/clove.desktop" "$pkgdir/usr/share/applications/clove.desktop"
+  install -Dm644 "$root/notch/branding/clove-256.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/clove.png"
+  install -Dm644 "$root/notch/branding/clove-icon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/clove.svg"
+  install -Dm755 "$root/notch/target/release/clove-notch" "$pkgdir/usr/bin/clove-notch"
+  install -Dm755 "$root/notch/target/release/clove-notch-hook" "$pkgdir/usr/bin/clove-notch-hook"
+}

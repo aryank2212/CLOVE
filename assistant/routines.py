@@ -17,6 +17,8 @@ from jobs import Job
 log = logging.getLogger("clove.routines")
 DIR = config.ROOT / "routines"
 LOCAL_DIR = DIR / "local"                            # your own routines, kept out of git; same name replaces a default
+if config.PACKAGED:                                  # installed read-only: yours live in ~/.local/share/clove/routines
+    LOCAL_DIR = config.DATA_DIR / "routines"
 WORKDIR = config.STATE_DIR / "routines"            # fixed cwd: `claude --resume` finds sessions per folder
 STATE = config.STATE_DIR / "routines.json"
 AWAIT, DONE = "[[AWAITING_USER]]", "[[DONE]]"

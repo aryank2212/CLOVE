@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CLOVE
+GenericName=Voice assistant
+Comment=CLOVE, the voice assistant that runs your computer
+Exec=clove
+Icon=clove
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=assistant;voice;AI;

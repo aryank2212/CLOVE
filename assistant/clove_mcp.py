@@ -33,22 +33,12 @@ TOOLS = [
 
 
 def ctl(line: str, timeout: float) -> str:
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(timeout)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import ctl_link
     try:
-        s.connect(str(SOCK))
-        s.sendall((line.replace("\n", " ") + "\n").encode())
-        data = b""
-        while not data.endswith(b"\n"):
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            data += chunk
-        return data.decode(errors="replace").strip()
+        return ctl_link.send(line, timeout)
     except (OSError, socket.timeout) as e:
         return f"error: Clove isn't reachable ({e}); is it running?"
-    finally:
-        s.close()
 
 
 def call(name: str, args: dict) -> str:

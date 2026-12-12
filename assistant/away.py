@@ -6,14 +6,13 @@ minutes; or he said he's heading out (the `away` tool). Moving the pointer or fo
 messages are still read out loud as well.
 """
 import asyncio
-import json
 import logging
-import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import config
+import plat
 
 log = logging.getLogger("clove.away")
 POLL_S = 20
@@ -33,21 +32,13 @@ def locked() -> bool:
         r = _run([str(OMARCHY_LOCKED)])
         if r and r.returncode in (0, 1):
             return r.returncode == 0
-    r = _run(["loginctl", "show-session", "auto", "-p", "LockedHint", "--value"])
-    return bool(r and r.stdout.strip() == "yes")
+    return bool(plat.screen_locked())
 
 
 def activity() -> str:
-    """Something that changes whenever he uses the PC: the pointer and the focused window (Hyprland)."""
-    if not shutil.which("hyprctl"):
-        return ""
-    pos = _run(["hyprctl", "cursorpos"])
-    win = _run(["hyprctl", "-j", "activewindow"])
-    try:
-        w = json.loads(win.stdout) if win else {}
-    except ValueError:
-        w = {}
-    return f"{pos.stdout.strip() if pos else ''}|{w.get('address', '')}|{w.get('title', '')}"
+    """Something that changes whenever he uses the PC: the pointer and the focused window on Hyprland, the last
+    key or mouse input on Windows, the focused window elsewhere."""
+    return plat.activity_mark()
 
 
 class Away:

@@ -5,8 +5,10 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 
 import config
+import ctl_link
 
 log = logging.getLogger("clove.ctl")
 SOCK = config.STATE_DIR / "ctl.sock"
@@ -18,10 +20,16 @@ async def serve(a):
         SOCK.unlink()
     except FileNotFoundError:
         pass
+    token = secrets.token_hex(16) if ctl_link.TCP else ""
 
     async def handle(reader, writer):
         try:
             line = (await asyncio.wait_for(reader.readline(), 5)).decode(errors="replace").strip()
+            if token:                                 # Windows: the token from ctl.port comes first
+                given, _, line = line.partition(" ")
+                if not secrets.compare_digest(given, token):
+                    writer.close()
+                    return
             reply = await command(a, line)
         except Exception as e:
             reply = f"error: {e}"
@@ -29,9 +37,15 @@ async def serve(a):
         await writer.drain()
         writer.close()
 
-    server = await asyncio.start_unix_server(handle, path=str(SOCK))
-    os.chmod(SOCK, 0o600)
-    log.info("control socket at %s", SOCK)
+    if ctl_link.TCP:
+        server = await asyncio.start_server(handle, host="127.0.0.1", port=0)
+        port = server.sockets[0].getsockname()[1]
+        ctl_link.PORT_FILE.write_text(f"{port} {token}\n")
+        log.info("control port 127.0.0.1:%s", port)
+    else:
+        server = await asyncio.start_unix_server(handle, path=str(SOCK))
+        os.chmod(SOCK, 0o600)
+        log.info("control socket at %s", SOCK)
     async with server:
         await server.serve_forever()
 

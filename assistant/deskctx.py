@@ -1,15 +1,13 @@
-"""What he is doing right now, without a screenshot: the focused window (Hyprland, or GNOME's Window Calls
-extension), and for a terminal or editor the folder it is in and its git branch. Instant and free, so
+"""What he is doing right now, without a screenshot: the focused window (Hyprland, Sway, KDE, X11, Windows, or
+GNOME's Window Calls extension), and for a terminal or editor the folder it is in and its git branch. Instant and free, so
 "fix this", "commit this" and "what's this error" know what "this" is before any vision call is needed."""
-import json
-import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
 
 TERMINALS = {"alacritty", "kitty", "foot", "ghostty", "wezterm", "org.wezfurlong.wezterm", "com.mitchellh.ghostty",
-             "gnome-terminal-server", "org.gnome.terminal", "org.gnome.ptyxis", "konsole", "xterm", "tilix"}
+             "gnome-terminal-server", "org.gnome.terminal", "org.gnome.ptyxis", "konsole", "xterm", "tilix", "windowsterminal", "powershell", "cmd", "pwsh",
+             "xfce4-terminal", "mate-terminal", "terminator", "kgx", "org.gnome.console"}
 _cache: tuple[float, dict] = (0.0, {})
 
 
@@ -21,37 +19,14 @@ def _run(*argv: str, timeout: float = 1.0) -> str:
 
 
 def _focused() -> dict:
-    if shutil.which("hyprctl") and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        try:
-            w = json.loads(_run("hyprctl", "activewindow", "-j") or "{}")
-            return {"app": w.get("class", ""), "title": w.get("title", ""), "pid": w.get("pid") or 0,
-                    "fullscreen": bool(w.get("fullscreen"))}
-        except ValueError:
-            return {}
-    out = _run("gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path",
-               "/org/gnome/Shell/Extensions/Windows", "--method", "org.gnome.Shell.Extensions.Windows.List")
-    try:
-        wins = json.loads(out[out.index("["):out.rindex("]") + 1].replace("\\'", "'")) if "[" in out else []
-    except ValueError:
-        return {}
-    w = next((x for x in wins if x.get("focus")), {})
-    return {"app": w.get("wm_class", ""), "title": w.get("title", ""), "pid": w.get("pid") or 0, "fullscreen": False}
+    import plat
+    return plat.focused_window()
 
 
 def _deepest_cwd(pid: int) -> str:
     """A terminal's shell (or the program running in it) is a child of the terminal: follow the newest child."""
-    for _ in range(4):
-        try:
-            kids = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
-        except OSError:
-            break
-        if not kids:
-            break
-        pid = int(kids[-1])
-    try:
-        return os.readlink(f"/proc/{pid}/cwd")
-    except OSError:
-        return ""
+    import plat
+    return plat.process_cwd(pid)
 
 
 def _git(folder: str) -> str:

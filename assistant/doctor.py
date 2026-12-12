@@ -1,5 +1,6 @@
 """./run.sh --doctor : one screen that says what works and what doesn't, with the fix for each problem."""
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -32,7 +33,17 @@ def _log_last(*needles: str) -> str:
 
 
 def run():
+    if os.name == "nt":
+        os.system("")                    # turns on the console's colour codes in older Windows consoles
     print("Clove doctor\n")
+    import plat
+    _row(OK, "This computer", plat.describe())
+    gone = plat.missing_tools()
+    _row(OK if not gone else WARN, "Desktop tools", "all there" if not gone else "missing: " + ", ".join(gone),
+         plat.install_hint(gone) or "./install.sh installs them")
+    if plat.session() == "wayland" and not plat.wlroots() and plat.have("ydotool") and not plat.ok(["ydotool", "debug"], 2):
+        _row(WARN, "Typing (ydotool)", "ydotool is installed but its service isn't running",
+             "systemctl --user enable --now ydotool  (Fedora/Debian: sudo systemctl enable --now ydotool)")
     running = (config.RUNTIME_DIR / "clove.url").exists()
     _row(OK if running else WARN, "Clove app", "running" if running else "not running", "./run.sh")
 
@@ -74,15 +85,20 @@ def run():
 
     # calls
     pa = shutil.which("pactl") and shutil.which("pacat") and shutil.which("parec")
-    _row(OK if pa else BAD, "Call audio tools", "pactl / pacat / parec found" if pa else "missing",
-         "install libpulse (Arch) / pulseaudio-utils (Fedora, Debian)" if not pa else "")
-    left = [ln for ln in subprocess.run(["pactl", "list", "short", "modules"], capture_output=True, text=True).stdout.splitlines() if "clove_" in ln]
+    if plat.IS_WINDOWS:
+        _row(WARN, "Call audio tools", "taking calls is Linux-only for now (it needs PipeWire/PulseAudio)")
+    else:
+        _row(OK if pa else BAD, "Call audio tools", "pactl / pacat / parec found" if pa else "missing",
+             "install libpulse (Arch) / pulseaudio-utils (Fedora, Debian)" if not pa else "")
+    left = [ln for ln in subprocess.run(["pactl", "list", "short", "modules"], capture_output=True, text=True).stdout.splitlines()
+            if "clove_" in ln] if pa else []
     if left and not running:
         _row(WARN, "Call audio devices", "left over from a crashed call", "python -c 'import call_audio; call_audio.CallAudio.teardown_leftovers()'")
     _row(OK, "Calls", f"AI disclosure {'on' if config.CALL_DISCLOSE else 'OFF'}, limit {config.CALL_MAX_MINUTES} min")
 
     # local brain
-    oll = shutil.which("ollama") or str(Path.home() / ".local/bin/ollama")
+    import ollama_ctl
+    oll = ollama_ctl.ollama_exe()
     if not Path(oll).exists():
         _row(WARN, "Ollama (Qwen)", "not installed", "scripts/install_local.sh")
     else:
@@ -93,7 +109,7 @@ def run():
             loaded = ", ".join(ollama_ctl.loaded()) or "no model loaded"
         _row(OK, "Ollama (Qwen)", f"{'running: ' + loaded if up else 'stopped (starts on demand)'}")
     gpu = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader"],
-                         capture_output=True, text=True).stdout.strip()
+                         capture_output=True, text=True).stdout.strip() if shutil.which("nvidia-smi") else ""
     if gpu:
         _row(OK, "GPU memory", gpu)
 

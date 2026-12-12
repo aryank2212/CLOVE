@@ -15,6 +15,7 @@ from collections import deque
 from pathlib import Path
 
 import config
+import plat
 
 log = logging.getLogger("clove.dashboard")
 PREFS = config.STATE_DIR / "ui.json"
@@ -48,21 +49,11 @@ class Telemetry:
 
     @staticmethod
     def _cpu_times():
-        with open("/proc/stat") as f:
-            v = [int(x) for x in f.readline().split()[1:]]
-        idle = v[3] + (v[4] if len(v) > 4 else 0)
-        return sum(v), idle
+        return plat.cpu_times()
 
     @staticmethod
     def _net_bytes():
-        rx = tx = 0
-        with open("/proc/net/dev") as f:
-            for line in f.readlines()[2:]:
-                name, data = line.split(":", 1)
-                if name.strip() in ("lo",) or name.strip().startswith(("docker", "veth", "br-")):
-                    continue
-                d = data.split()
-                rx, tx = rx + int(d[0]), tx + int(d[8])
+        rx, tx = plat.net_bytes()
         return rx, tx, time.monotonic()
 
     def _gpu(self) -> dict | None:
@@ -84,14 +75,10 @@ class Telemetry:
             out["cpu"] = round(100 * (1 - di / dt), 1) if dt > 0 else 0.0
         self.prev_cpu = (total, idle)
         out["cores"] = os.cpu_count()
-        out["load"] = [round(x, 2) for x in os.getloadavg()]
-        mem = {}
-        with open("/proc/meminfo") as f:
-            for line in f:
-                k, v = line.split(":", 1)
-                mem[k] = int(v.split()[0]) * 1024
-        out["mem_total"], out["mem_used"] = mem["MemTotal"], mem["MemTotal"] - mem["MemAvailable"]
-        out["mem"] = round(100 * out["mem_used"] / out["mem_total"], 1)
+        out["load"] = plat.loadavg()
+        total_mem, avail = plat.memory()
+        out["mem_total"], out["mem_used"] = total_mem, total_mem - avail
+        out["mem"] = round(100 * out["mem_used"] / out["mem_total"], 1) if out["mem_total"] else 0.0
         rx, tx, t = self._net_bytes()
         if self.prev_net:
             dt = t - self.prev_net[2]
@@ -99,7 +86,8 @@ class Telemetry:
         self.prev_net = (rx, tx, t)
         out["gpu"] = self._gpu()
         disks, seen = [], set()
-        for label, path in (("/", "/"), ("home", str(Path.home())), ("clove", str(config.ROOT))):
+        root = os.environ.get("SystemDrive", "C:") + "\\" if plat.IS_WINDOWS else "/"
+        for label, path in ((root, root), ("home", str(Path.home())), ("clove", str(config.ROOT))):
             try:
                 u = shutil.disk_usage(path)
                 if (u.total, u.used // 2**30) in seen:      # btrfs subvolumes: same disk, different st_dev
@@ -109,8 +97,7 @@ class Telemetry:
             except OSError:
                 pass
         out["disks"] = disks
-        with open("/proc/uptime") as f:
-            out["uptime"] = float(f.read().split()[0])
+        out["uptime"] = plat.uptime()
         for k, v in (("cpu", out.get("cpu")), ("mem", out["mem"]),
                      ("gpu", out["gpu"]["util"] if out["gpu"] else None),
                      ("net", (out.get("net_rx", 0) + out.get("net_tx", 0)) if "net_rx" in out else None)):

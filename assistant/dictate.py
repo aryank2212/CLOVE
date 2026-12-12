@@ -1,6 +1,6 @@
 """Dictation into any app: while it is on, what he says is written by local Whisper and typed into the focused
-window (wtype on Hyprland/wlroots; on GNOME, where apps can't be typed into, it goes to the clipboard and a
-notification says to paste). Nothing reaches a brain or the cloud meanwhile.
+window (wtype on Hyprland/Sway, ydotool on other Wayland desktops, xdotool on X11, SendInput on Windows; where nothing
+can type, it goes to the clipboard and a notification says to paste). Nothing reaches a brain or the cloud meanwhile.
 
 Turn it on with a hotkey (scripts/clove-ctl dictate), the window, or by saying "start dictation"; "stop
 dictation" (or the hotkey again) ends it. So does a sentence that starts with CLOVE's name ("Clove, what time is
@@ -9,8 +9,6 @@ paragraph" become line breaks.
 """
 import logging
 import re
-import shutil
-import subprocess
 import threading
 import time
 
@@ -25,18 +23,10 @@ SPOKEN = [(re.compile(r"\s*\bnew paragraph\b[.,]?\s*", re.I), "\n\n"), (re.compi
 
 
 def type_text(text: str) -> str:
-    """Type text into the focused window; falls back to the clipboard."""
-    if shutil.which("wtype"):
-        try:
-            if subprocess.run(["wtype", "-"], input=text, text=True, timeout=20).returncode == 0:
-                return "typed"
-        except (OSError, subprocess.SubprocessError):
-            pass
-    if shutil.which("wl-copy"):
-        subprocess.run(["wl-copy"], input=text, text=True)
-        subprocess.run(["notify-send", "Clove dictation", "Copied: press Ctrl+V to paste"], check=False)
-        return "copied"
-    return "error: neither wtype nor wl-copy is installed"
+    """Type text into the focused window (wtype, ydotool, xdotool or Windows' SendInput); falls back to the
+    clipboard with a notification to paste."""
+    import plat
+    return plat.type_text(text)
 
 
 def addressed(text: str) -> bool:

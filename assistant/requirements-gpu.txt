@@ -1,0 +1,4 @@
+# NVIDIA's CUDA libraries for Whisper on the GPU (about 1.3 GB). Only useful with an NVIDIA card: the installers
+# add this file when nvidia-smi is there. Without it Whisper runs a smaller model on the CPU.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12>=9,<10

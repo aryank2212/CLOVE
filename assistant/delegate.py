@@ -3,13 +3,13 @@ import json
 import os
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import config
+import plat
 
 NOTE = ("You were started by Clove, {user}'s voice assistant. Nobody is watching this terminal, so never wait for "
         "keyboard input. For root commands use `pkexec <cmd>` (GNOME shows a password prompt) instead of sudo. "
@@ -71,7 +71,7 @@ def _terminal(cmd: str):
     own = desktop._own_terminal()
     if not own:
         raise RuntimeError("no terminal found (set $TERMINAL, or install foot, kitty, alacritty, ghostty or gnome-terminal)")
-    argv = own + desktop._exec_flag(own[0]) + ["bash", "-c", cmd]
+    argv = own + desktop._exec_flag(own[0]) + [plat.bash(), "-c", cmd]
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
 
@@ -90,7 +90,7 @@ STEPS_NOTE = ("\n\nThis work is part of a plan the user sees as a checklist:\n{s
 
 def _spawn_headless(cmd: str):
     """Run without any terminal window (routines: the Clove window shows the progress)."""
-    subprocess.Popen(["bash", "-c", cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    subprocess.Popen([plat.bash(), "-c", cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "CLOVE_HEADLESS": "1"})
 
 
@@ -234,7 +234,4 @@ def poll(tid: str, started: float) -> tuple[str, str, str]:
 def cancel(tid: str):
     pid = _pid(config.TASKS_DIR / tid)
     if pid and _alive(pid):
-        try:
-            os.killpg(os.getpgid(pid), signal.SIGTERM)
-        except OSError:
-            pass
+        plat.kill_tree(pid)

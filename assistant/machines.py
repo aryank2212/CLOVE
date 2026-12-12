@@ -10,6 +10,7 @@ import subprocess
 
 import config
 import desktop
+import plat
 
 # "echo pw | sudo -S ...", "sudo -S <<< pw", "printf pw | sudo": a password typed into the command line
 PASSWORD_PIPE = re.compile(r"(?:echo|printf)\s+\S+.*\|\s*sudo\b|\bsudo\s+(?:-\w+\s+)*-S\b|<<<.*\bsudo\b|\bsudo\b.*<<<", re.I)
@@ -96,7 +97,7 @@ def run(machine: str, command: str, timeout: int = 30, sudo: bool = False, stdin
             return f"error: sudo on {machine} needs {key} in .env"
         script = f"sudo -S -p '' bash -c {shlex.quote(command)}"
         stdin = pw + "\n" + (stdin or "")
-    argv = ["bash", "-c", script] if machine == "local" else ssh_argv(machine, script)
+    argv = [plat.bash(), "-c", script] if machine == "local" else ssh_argv(machine, script)
     try:
         p = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout,
                            stdin=None if stdin is not None else subprocess.DEVNULL)
@@ -127,7 +128,7 @@ def overview(machine: str = "local") -> str:
         machine = resolve(machine)
     except ValueError as e:
         return f"error: {e}"
-    argv = ["bash", "-c", OVERVIEW] if machine == "local" else ssh_argv(machine, OVERVIEW)
+    argv = [plat.bash(), "-c", OVERVIEW] if machine == "local" else ssh_argv(machine, OVERVIEW)
     try:
         p = subprocess.run(argv, capture_output=True, text=True, timeout=40, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:

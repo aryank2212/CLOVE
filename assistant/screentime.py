@@ -148,9 +148,9 @@ def mark_told(apps: list[str], day: str | None = None):
 
 
 def focused() -> tuple[str, str]:
-    r = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True, timeout=3)
-    w = json.loads(r.stdout or "{}") if r.returncode == 0 else {}
-    return str(w.get("class") or ""), str(w.get("title") or "")
+    import plat
+    w = plat.focused_window()
+    return str(w.get("app") or ""), str(w.get("title") or "")
 
 
 async def run(a):

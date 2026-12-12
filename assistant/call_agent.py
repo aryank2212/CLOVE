@@ -457,6 +457,9 @@ class CallManager:
                 return "error: who should I call?"
         if not mission.strip():
             return "error: what should I say or find out on the call?"
+        if not call_audio.supported():
+            return ("error: taking calls needs PipeWire or PulseAudio (pactl) to route the call's sound; this computer "
+                    "doesn't have it, so I can't be on the call here. On Windows this feature isn't available yet.")
         from audio import pick_route
         speakers = False
         try:

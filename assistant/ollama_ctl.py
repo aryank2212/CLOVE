@@ -1,13 +1,14 @@
 """Start / unload / stop the local Ollama server, so Qwen only uses the GPU and RAM while it is actually needed."""
 import json
 import logging
+import os
 import shutil
-import subprocess
 import time
 import urllib.request
 from pathlib import Path
 
 import config
+import plat
 
 log = logging.getLogger("clove.ollama")
 _used = False           # only stop what Clove itself started or loaded; never someone else's Ollama session
@@ -30,14 +31,22 @@ def up() -> bool:
         return False
 
 
+def ollama_exe() -> str:
+    """The ollama program: on PATH, ~/.local/bin on Linux, or where its Windows installer puts it."""
+    for p in (shutil.which("ollama"), Path.home() / ".local/bin/ollama",
+              Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Ollama/ollama.exe"):
+        if p and Path(p).is_file():
+            return str(p)
+    return "ollama"
+
+
 def ensure_running(wait: float = 25) -> bool:
     """Start the server if it is off (it is no longer left running in the background)."""
     mark_used()
     if up():
         return True
-    if subprocess.run(["systemctl", "--user", "start", "ollama"], capture_output=True).returncode != 0:
-        exe = shutil.which("ollama") or str(Path.home() / ".local/bin/ollama")
-        subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    if not plat.start_user_service("ollama"):
+        plat.detach([ollama_exe(), "serve"])
     t0 = time.monotonic()
     while time.monotonic() - t0 < wait:
         if up():
@@ -71,5 +80,5 @@ def release():
         return
     unload_all()
     if config.STOP_OLLAMA_WHEN_IDLE:
-        if subprocess.run(["systemctl", "--user", "stop", "ollama"], capture_output=True).returncode == 0:
+        if plat.stop_user_service("ollama"):
             log.info("ollama server stopped (nothing is using it)")

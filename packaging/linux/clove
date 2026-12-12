@@ -1,0 +1,59 @@
+#!/bin/sh
+# CLOVE launcher for the .deb, .rpm and Arch packages (CLOVE itself is in /opt/clove, which you can't write to).
+#   clove              start CLOVE (the first run sets up its Python packages in ~/.local/share/clove/venv)
+#   clove --setup      your name and Gemini key (~/.config/clove/.env), start at login, the Chrome extension
+#   clove --doctor     what works and what doesn't, with the fix for each
+# Any other option goes to CLOVE itself (see clove --help).
+set -e
+APP=/opt/clove/assistant
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/clove"
+VENV="$DATA/venv"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/clove"
+
+ready() {
+  [ -x "$VENV/bin/python" ] && cmp -s "$APP/requirements.txt" "$VENV/.requirements" 2>/dev/null
+}
+if ! ready; then
+  echo "Setting up CLOVE's Python packages in $VENV (a few minutes the first time)…"
+  mkdir -p "$DATA"
+  # The newest Python that CLOVE's speech libraries are built for, else the system's python3.
+  py=python3
+  for c in python3.14 python3.13 python3.12 python3.11; do command -v "$c" >/dev/null 2>&1 && { py=$c; break; }; done
+  [ -x "$VENV/bin/python" ] || "$py" -m venv "$VENV"
+  "$VENV/bin/python" -m pip install --quiet --upgrade pip
+  "$VENV/bin/python" -m pip install --quiet -r "$APP/requirements.txt"
+  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
+    "$VENV/bin/python" -m pip install --quiet -r "$APP/requirements-gpu.txt"
+  fi
+  cp "$APP/requirements.txt" "$VENV/.requirements"
+fi
+
+if [ "${1:-}" = --setup ]; then
+  mkdir -p "$CONF"
+  if [ ! -f "$CONF/.env" ]; then
+    umask 077
+    cp "$APP/.env.example" "$CONF/.env"
+    printf "Your first name (how CLOVE addresses you, Enter to skip): "; read -r name
+    name=$(printf %s "$name" | tr -cd 'A-Za-z -')
+    [ -n "$name" ] && sed -i "s/^USER_NAME=.*/USER_NAME=$name/" "$CONF/.env"
+    echo "CLOVE thinks with Google's Gemini. A free key: https://aistudio.google.com/apikey"
+    printf "Paste your Gemini API key (hidden, Enter to skip): "; stty -echo 2>/dev/null; read -r key; stty echo 2>/dev/null; echo
+    key=$(printf %s "$key" | tr -cd 'A-Za-z0-9_-')
+    [ -n "$key" ] && sed -i "s|^GEMINI_API_KEY=.*|GEMINI_API_KEY=$key|" "$CONF/.env"
+    echo "Settings saved to $CONF/.env"
+  else
+    echo "Settings kept: $CONF/.env"
+  fi
+  printf "Start CLOVE when you log in? [Y/n] "; read -r a
+  case "$a" in [Nn]*) ;; *) CLOVE_LAUNCHER=/usr/bin/clove "$APP/scripts/install_autostart.sh";; esac
+  printf "Open Chrome's extension page to add Clove Hands? [Y/n] "; read -r a
+  case "$a" in [Nn]*) ;; *) "$APP/install_extension.sh" || true;; esac
+  exec "$VENV/bin/python" "$APP/agent.py" --doctor
+fi
+
+export PYTHONPYCACHEPREFIX="${XDG_CACHE_HOME:-$HOME/.cache}/clove/pycache"
+if [ ! -f "$CONF/.env" ] && [ ! -f "$APP/.env" ] && [ -t 0 ]; then
+  echo "First time? Run  clove --setup  to add your name and Gemini key."
+fi
+cd "$APP"
+exec "$VENV/bin/python" agent.py "$@"

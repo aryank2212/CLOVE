@@ -27,7 +27,16 @@ def clean(text: str) -> str:
 
 def _preload_cuda_libs():
     """pip's nvidia-cublas / nvidia-cudnn wheels live in site-packages/nvidia/*/lib, which the loader doesn't
-    search; load them up front so CTranslate2 finds them."""
+    search; load them up front so CTranslate2 finds them. On Windows the DLLs are in nvidia/*/bin: add those
+    folders to the DLL search path instead."""
+    if os.name == "nt":
+        for sp in site.getsitepackages():
+            for sub in ("nvidia/cublas/bin", "nvidia/cudnn/bin"):
+                d = os.path.join(sp, sub)
+                if os.path.isdir(d):
+                    os.add_dll_directory(d)
+                    os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+        return
     libs = []
     for sp in site.getsitepackages():
         for pat in ("nvidia/cublas/lib/libcublasLt.so.*", "nvidia/cublas/lib/libcublas.so.*",
