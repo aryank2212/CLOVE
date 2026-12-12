@@ -16,3 +16,6 @@ notch/dist/
 assistant/tasks/
 *.log
 nohup.out
+
+# Friend builds (scripts/make_friend_build.sh)
+/dist/

@@ -336,10 +336,15 @@ class GeminiBrain:
             if fails >= 2:
                 self.resume_handle = None             # a stale handle may be what keeps failing
             if fails >= 2 and any(q in last_error for q in ("429", "resource_exhausted", "quota")):
-                fallback = next((b for b in ("hybrid", "qwen") if b in a.brains and a.brains[b].available()[0]), "")
+                # Hybrid first (its text models have their own quota), then your backup key, then Qwen on this PC.
+                from brain_backup import quota_fallback, quota_notice
+                fallback = ("hybrid" if "hybrid" in a.brains and a.brains["hybrid"].available()[0]
+                            else quota_fallback(a, self.key))
                 if fallback and not a.switching:
                     log.warning("Gemini Live is out of quota; handing over to %s", fallback)
-                    a.ui.send(type="notice", text=f"Gemini Live's free quota is used up; switching to {a.brains[fallback].label}.")
+                    a.ui.send(type="notice", text=(f"Gemini Live's free quota is used up; switching to "
+                                                   f"{a.brains[fallback].label}." if fallback == "hybrid"
+                                                   else quota_notice(a, fallback)))
                     a.request_switch(fallback, "quota")
             await asyncio.sleep(min(1.5 * fails, 15))
 

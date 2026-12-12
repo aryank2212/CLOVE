@@ -13,7 +13,8 @@ import analytics
 import interaction
 
 SERVICES = {"gemini-live": "Gemini voice (live session)", "gemini-text": "Gemini text models", "gemini-embed": "Gemini embeddings",
-            "google-search": "Google Search (live lookups)", "agent": "cloud coding agents", "telegram": "Telegram"}
+            "google-search": "Google Search (live lookups)", "agent": "cloud coding agents", "telegram": "Telegram",
+            "backup-text": "backup brain (your own second provider key)"}
 CLOUD_AGENTS = ("claude", "codex", "gemini", "copilot", "kilo-cloud")
 
 
@@ -40,14 +41,26 @@ def today(now: float | None = None) -> dict[str, int]:
     return out
 
 
+def who_sees() -> str:
+    """A friend build says plainly what its maker can see: nothing, since no link to them exists."""
+    import config
+    import friend_link
+    paired = friend_link.who_sees()
+    if not config.FRIEND:
+        return paired
+    maker = config.OWNER_NAME or "the person who made this build"
+    return (f" This is a friend build made by {maker}. Your keys, files, memory and messages stay on this PC. {maker} "
+            f"can't see or control it, unless you pair your CLOVEs, and then only what you say yes to.") + paired
+
+
 def text() -> str:
     t = today()
-    mode = "Offline mode is ON: nothing leaves this PC." if offline() else "Offline mode is off."
+    mode = ("Offline mode is ON: nothing leaves this PC." if offline() else "Offline mode is off.") + who_sees()
     if not t:
         return f"Nothing has gone to a cloud service today. {mode}"
     return "Sent today: " + ", ".join(f"{SERVICES.get(k, k)} {v}x" for k, v in sorted(t.items(), key=lambda kv: -kv[1])) + f". {mode}"
 
 
 def snapshot() -> dict:
-    return {"offline": offline(), "today": [{"service": SERVICES.get(k, k), "key": k, "count": v}
+    return {"offline": offline(), "who_sees": who_sees().strip(), "today": [{"service": SERVICES.get(k, k), "key": k, "count": v}
                                             for k, v in sorted(today().items(), key=lambda kv: -kv[1])]}

@@ -48,6 +48,8 @@ TURN_TIMEOUT_S = 600
 
 
 def enabled() -> bool:
+    if config.FRIEND and os.environ.get("HERMES_LINK") != "1":
+        return False                    # a friend build has no Hermes unless its owner sets one up themselves
     return os.environ.get("HERMES_LINK", "1") != "0" and "anton" in config.MACHINES
 
 

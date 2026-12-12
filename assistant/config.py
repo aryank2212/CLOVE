@@ -17,6 +17,16 @@ def _device(name: str):
     return int(v) if v.isdigit() else (v or None)
 
 
+# Edition: owner = the normal build; friend = a build made for a friend (scripts/make_friend_build.sh). A friend
+# build leaves out the maker's personal parts (homelab, Hermes, RedClove work tools) and sends nothing to its maker.
+EDITION = _env("CLOVE_EDITION", "owner").lower()
+FRIEND = EDITION == "friend"
+OWNER_NAME = _env("OWNER_NAME", "")           # friend builds: who made this build (shown in "who can see what")
+USER_PRONOUNS = _env("USER_PRONOUNS", "he").lower()   # he | she | they: how CLOVE's instructions speak of you
+# One line about you, used when CLOVE answers a message on your behalf. Empty in a friend build until you fill it in.
+ABOUT_USER = _env("ABOUT_USER", "" if FRIEND else
+                  "a 19-year-old computer-science student in Delhi who builds software and AI projects (RedClove)")
+
 # Which brain starts: auto = the one you used last, or gemini / qwen to pin it. Switch any time in the window
 # (the Gemini | Qwen toggle) or by saying "switch to Qwen" / "switch to Gemini".
 BRAIN = _env("BRAIN", "auto").lower()
@@ -38,7 +48,7 @@ HOSTNAME = os.uname().nodename
 MACHINES = {k.strip().lower(): v.strip() for k, v in
             (x.split("=", 1) for x in _env("MACHINES", "").split(",") if "=" in x)}
 MACHINE_SUDO = {m: _env(f"{m.upper()}_SUDO_PASSWORD") for m in MACHINES}
-# A machine can have several addresses, tried in order: MACHINES=anton=ak@192.168.1.44|ak@100.77.54.107 (home network
+# A machine can have several addresses, tried in order: MACHINES=server=you@192.168.1.10|you@100.64.0.10 (home network
 # first, Tailscale when away). SSH_KEYS: key files to offer (comma-separated), for keys SSH wouldn't try by itself.
 SSH_KEYS = [os.path.expanduser(x.strip()) for x in _env("SSH_KEYS", "").split(",") if x.strip()]
 # Coding agents, tried in this order until one works (a missing, logged-out or out-of-quota CLI is skipped).
@@ -98,6 +108,16 @@ BRAIN_MODELS = [m.strip() for m in _env("GEMINI_BRAIN_MODELS",
 HYBRID_MODELS = [m.strip() for m in _env("HYBRID_MODELS",
                  "gemini-3.5-flash-lite,gemini-3.5-flash,gemini-flash-lite-latest").split(",") if m.strip()]
 HYBRID_THINKING = _env("HYBRID_THINKING", "minimal")      # minimal | low | medium | high
+# Backup brain: your OWN key for a second, OpenAI-compatible provider (Groq, OpenRouter, or any other). When every
+# Gemini model is out of quota CLOVE switches here before falling back to Qwen, tells you so, and switches back once
+# Gemini answers again. Each key is yours alone: CLOVE never borrows anyone else's.
+BACKUP_PROVIDER = _env("BACKUP_PROVIDER", "").lower()          # groq | openrouter | custom (empty: off)
+BACKUP_API_KEY = _env("BACKUP_API_KEY")
+BACKUP_BASE_URL = _env("BACKUP_BASE_URL", {"groq": "https://api.groq.com/openai/v1",
+                                           "openrouter": "https://openrouter.ai/api/v1"}.get(BACKUP_PROVIDER, ""))
+BACKUP_MODEL = _env("BACKUP_MODEL", "")       # a model on that provider that supports tool calls
+BACKUP_LABEL = _env("BACKUP_LABEL", {"groq": "Groq", "openrouter": "OpenRouter"}.get(BACKUP_PROVIDER, "Backup"))
+QUOTA_RECHECK_MIN = float(_env("QUOTA_RECHECK_MIN", "30") or 30)   # how often the backup checks whether Gemini is back
 # Voices: Clove (male, default) or Rose (female)
 VOICE_MALE = _env("GEMINI_VOICE_MALE", _env("GEMINI_VOICE", "Algieba"))
 VOICE_FEMALE = _env("GEMINI_VOICE_FEMALE", "Aoede")
