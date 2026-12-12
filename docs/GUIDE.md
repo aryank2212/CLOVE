@@ -317,6 +317,24 @@ CLOVE works on this PC and on any machine you add (`MACHINES=server=you@192.168.
 (the machine's name in capitals) enables sudo there. An optional homelab bridge (`ANTON_HOST`) adds a Forge
 execution layer's tools; empty, they are not offered.
 
+## Friends' CLOVEs (friend_link.py)
+
+Two people's CLOVEs can talk to each other, and nothing passes between them without the yes of the person whose CLOVE
+answers. Use an address both PCs can reach privately (Tailscale, or your home network): the link is plain HTTP.
+
+| Say | What happens |
+|---|---|
+| "invite Aniket" (and your address, or `FRIEND_LINK_ADDRESS` in .env) | an invite code, good for 24 hours; give it to them yourself |
+| "accept this invite: clove-invite:..." | pairs your CLOVE with theirs; their CLOVE is told |
+| "ask Aryan's CLOVE if he's free Saturday" | their CLOVE tells them the question and looks nothing up; they say what to send back, or decline |
+| "let Aniket use anton for a day" | their CLOVE may ask to run commands on anton until then; each command is read to you and runs only after your yes, never with sudo |
+| "run uptime on Aryan's anton" | asks them; the output comes back if they say yes |
+| "who am I paired with" / "take anton back" / "unpair Aniket" | each side sees the same grants; either side can end it at any time |
+
+Pairings, grants and a short log are kept in `~/.local/share/clove/friends.json` (mode 600). The Privacy card lists who
+is paired and what each may do. `FRIEND_LINK=0` turns it off; the link only listens once a friend is paired or an
+invite is open.
+
 ## More things he can do
 
 | Say | What happens |

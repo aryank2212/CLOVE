@@ -163,8 +163,8 @@ line = (out.stdout.strip().splitlines() or [""])[-1]
 check("friend build: the maker's work tools are left out", line.startswith("False "))
 check("friend build: no Hermes link", " False " in line)
 check("friend build: nothing is assumed about the user", " True " in line)
-check("friend build: it says plainly that its maker sees nothing",
-      "made by Aryan. It sends nothing to Aryan" in line and "can't see or control it" in line)
+check("friend build: it says plainly that its maker sees nothing unless they pair",
+      "made by Aryan." in line and "Aryan can't see or control it, unless you pair" in line)
 
 print("ALL PASSED" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

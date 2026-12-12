@@ -44,11 +44,13 @@ def today(now: float | None = None) -> dict[str, int]:
 def who_sees() -> str:
     """A friend build says plainly what its maker can see: nothing, since no link to them exists."""
     import config
+    import friend_link
+    paired = friend_link.who_sees()
     if not config.FRIEND:
-        return ""
+        return paired
     maker = config.OWNER_NAME or "the person who made this build"
-    return (f" This is a friend build made by {maker}. It sends nothing to {maker}: your keys, files, memory and "
-            f"messages stay on this PC, and {maker} can't see or control it.")
+    return (f" This is a friend build made by {maker}. Your keys, files, memory and messages stay on this PC. {maker} "
+            f"can't see or control it, unless you pair your CLOVEs, and then only what you say yes to.") + paired
 
 
 def text() -> str:
