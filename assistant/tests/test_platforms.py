@@ -51,7 +51,8 @@ check("Arch Hyprland: wtype and grim, as today", "wtype" in pk and "grim" in pk 
 check("every family lists its core packages", all(plat.wanted_packages(f, "gnome", "wayland")
                                                   for f in ("arch", "debian", "fedora", "suse")))
 check("an unknown system asks for nothing", plat.wanted_packages("gentoo", "gnome", "wayland") == [])
-check("install hint uses the right tool", plat.install_hint(["xclip"]).startswith("sudo ") or not plat.package_manager())
+check("install hint uses the right tool", plat.install_hint(["xclip"]).startswith("sudo ") if plat.IS_LINUX and plat.package_manager()
+      else plat.install_hint(["xclip"]) == "")       # Windows: Linux package names mean nothing to winget
 
 # ---- the folders and numbers it reads ------------------------------------------------------------------------
 rt = plat.runtime_dir()

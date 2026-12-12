@@ -325,7 +325,8 @@ def vocabulary() -> str:
     """Names Whisper should expect, so it spells them right instead of guessing. Whisper keeps only the END of a long
     prompt (about 220 tokens), so his own names (vocabulary.txt) come last, after the general ones."""
     own = personal_vocabulary()
-    base = (f"CLOVE, Clove, {config.USER_NAME + ", " if config.USER_NAME else ""}Claude, Gemini, Qwen, Chrome, GitHub, "
+    user = config.USER_NAME + ", " if config.USER_NAME else ""          # (outside the f-string: Python 3.11 needs that)
+    base = (f"CLOVE, Clove, {user}Claude, Gemini, Qwen, Chrome, GitHub, "
             "LeetCode, DSA, Python, terminal, YouTube, WhatsApp, Spotify, VS Code, docker, git.")
     names = f" Names: {', '.join(own)}." if own else ""
     marks = f" Bookmarks: {_bookmark_names(6)}."

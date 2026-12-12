@@ -79,9 +79,10 @@ FAMILIES = {"arch": ("arch", "manjaro", "endeavouros", "cachyos", "garuda", "oma
 
 def distro_family(rel: dict | None = None) -> str:
     """arch | debian | fedora | suse | windows | other: which package names and package manager apply."""
-    if IS_WINDOWS:
-        return "windows"
-    rel = os_release() if rel is None else rel
+    if rel is None:
+        if IS_WINDOWS:
+            return "windows"
+        rel = os_release()
     ids = [rel.get("ID", "").lower()] + rel.get("ID_LIKE", "").lower().split()
     for family, names in FAMILIES.items():
         if any(i in names or i.startswith(names) for i in ids if i):

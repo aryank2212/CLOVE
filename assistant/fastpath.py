@@ -460,7 +460,8 @@ def direct_reply(name: str, args: dict, out) -> str | None:
         m = re.search(r'bookmark "(.+?)"', out)
         return f"Opening {_clean_name(m.group(1)) if m else 'it'}, sir."
     if name == "open_url":
-        return f"Opening {re.sub(r'^https?://(www\\.)?|/.*$', '', str(args.get('url', 'it')))}, sir."
+        site = re.sub(r'^https?://(www\\.)?|/.*$', '', str(args.get('url', 'it')))
+        return f"Opening {site}, sir."
     if name == "web_search":
         return f"Searching for {str(args.get('query', ''))[:60]}, sir."
     if name == "open_app":
