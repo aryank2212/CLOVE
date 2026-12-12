@@ -121,7 +121,7 @@ async def talk_to_anton(message: str, context: str = "") -> str:
         return r.output
     if re.search(r"no access token|not logged in|login required|401|unauthori[sz]ed", r.error or "", re.I):
         return ("error: Hermes Agent on Anton isn't signed in to its AI provider (Nous Portal). He has to sign in once on "
-                "Anton himself: ssh ak@192.168.1.44, then run `hermes login` (or `hermes setup` to pick another provider). "
+                "Anton himself: ssh into it, then run `hermes login` (or `hermes setup` to pick another provider). "
                 "Anton's own tools and events still work (anton_status, anton_tools, anton_events).")
     return f"error: {r.error}"
 

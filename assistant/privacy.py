@@ -13,7 +13,8 @@ import analytics
 import interaction
 
 SERVICES = {"gemini-live": "Gemini voice (live session)", "gemini-text": "Gemini text models", "gemini-embed": "Gemini embeddings",
-            "google-search": "Google Search (live lookups)", "agent": "cloud coding agents", "telegram": "Telegram"}
+            "google-search": "Google Search (live lookups)", "agent": "cloud coding agents", "telegram": "Telegram",
+            "backup-text": "backup brain (your own second provider key)"}
 CLOUD_AGENTS = ("claude", "codex", "gemini", "copilot", "kilo-cloud")
 
 
@@ -40,14 +41,24 @@ def today(now: float | None = None) -> dict[str, int]:
     return out
 
 
+def who_sees() -> str:
+    """A friend build says plainly what its maker can see: nothing, since no link to them exists."""
+    import config
+    if not config.FRIEND:
+        return ""
+    maker = config.OWNER_NAME or "the person who made this build"
+    return (f" This is a friend build made by {maker}. It sends nothing to {maker}: your keys, files, memory and "
+            f"messages stay on this PC, and {maker} can't see or control it.")
+
+
 def text() -> str:
     t = today()
-    mode = "Offline mode is ON: nothing leaves this PC." if offline() else "Offline mode is off."
+    mode = ("Offline mode is ON: nothing leaves this PC." if offline() else "Offline mode is off.") + who_sees()
     if not t:
         return f"Nothing has gone to a cloud service today. {mode}"
     return "Sent today: " + ", ".join(f"{SERVICES.get(k, k)} {v}x" for k, v in sorted(t.items(), key=lambda kv: -kv[1])) + f". {mode}"
 
 
 def snapshot() -> dict:
-    return {"offline": offline(), "today": [{"service": SERVICES.get(k, k), "key": k, "count": v}
+    return {"offline": offline(), "who_sees": who_sees().strip(), "today": [{"service": SERVICES.get(k, k), "key": k, "count": v}
                                             for k, v in sorted(today().items(), key=lambda kv: -kv[1])]}

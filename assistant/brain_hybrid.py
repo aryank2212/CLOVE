@@ -140,11 +140,14 @@ class HybridBrain(LocalBrain):
                     except Exception as e2:
                         last_err = e2
                 log.warning("hybrid: %s failed: %s", model, str(e)[:160])
-        if last_err and any(q in str(last_err).lower() for q in QUOTA) and "qwen" in self.a.brains:
-            self.a.ui.send(type="notice", text="Gemini's free quota is used up for now; switching to Qwen.")
-            self.a.request_switch("qwen", "quota")
-            self.say("The cloud quota is used up for now, sir, so Qwen is taking over.")
-            return "The cloud quota is used up for now, sir, so Qwen is taking over.", []
+        if last_err and any(q in str(last_err).lower() for q in QUOTA):
+            from brain_backup import quota_fallback, quota_notice
+            if (target := quota_fallback(self.a, self.key)):
+                note = quota_notice(self.a, target)
+                self.a.ui.send(type="notice", text=note)
+                self.a.request_switch(target, "quota")
+                self.say(note)
+                return note, []
         raise RuntimeError(f"no Gemini model answered ({last_err})")
 
     async def _stream(self, model: str, contents, cfg) -> tuple[str, list]:

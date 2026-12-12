@@ -344,10 +344,11 @@ DECLARATIONS = [
                       "add": _s("ARRAY", "New tasks to add to today's list", items=_s("STRING")),
                       "note": _s("STRING", "A short note to remember today")}),
     _fn("switch_brain", "Switch which AI brain is listening and speaking: gemini (cloud, fast, best quality), hybrid "
-        "(his voice heard and spoken on this PC, Gemini text thinks: saves the free quota) or qwen "
+        "(his voice heard and spoken on this PC, Gemini text thinks: saves the free quota), backup (his own key for a "
+        "second cloud provider, used when Gemini's quota runs out) or qwen "
         "(runs on this PC, private, works offline, slower). Also switch voice between clove (male) and rose (female). "
         "Use when he asks to switch brain or voice.",
-        {"brain": _s("STRING", enum=["gemini", "hybrid", "qwen", "clove", "rose"])}, ["brain"]),
+        {"brain": _s("STRING", enum=["gemini", "hybrid", "backup", "qwen", "clove", "rose"])}, ["brain"]),
     _fn("run_command", "Run a shell command YOURSELF and get the output at once, on this PC (machine=local, a "
         "persistent shell: cd and env persist) or on another of his machines, e.g. a home server "
         "(machine=<its name>, over SSH). Use it for ANY terminal command on either machine: system info, docker, git, "
@@ -657,6 +658,9 @@ HIDDEN = {"auto_reply_draft", "voice_clone", "face_remember", "face_who", "plugi
 HOMELAB = {"anton_status", "anton_tools", "anton_run", "anton_events", "talk_to_anton"}
 if not config.ANTON_HOST:
     HIDDEN |= HOMELAB
+# A friend build leaves out its maker's own work tools (RedClove leads and money).
+if config.FRIEND:
+    HIDDEN |= {"work"}
 if "gnome" not in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
     HIDDEN |= {"install_gnome_extension"}             # GNOME Shell extensions only exist on GNOME
 DECLARATIONS = [d for d in DECLARATIONS if d.name not in HIDDEN]

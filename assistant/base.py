@@ -85,6 +85,7 @@ class Assistant:
         self.brains: dict = {}        # name -> brain, filled in by Clove
         self.active = ""              # name of the brain currently listening and speaking
         self.switching = ""           # name of the brain being warmed up for a switch
+        self.quota_from = ""          # the brain that ran out of Gemini quota, to go back to later
         # Restore saved voice preference (Clove/Rose) across restarts
         try:
             saved = VOICE_FILE.read_text().strip()
