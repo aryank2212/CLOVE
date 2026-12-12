@@ -351,7 +351,7 @@ See it all on the **Analytics** page of CLOVE's window (Ctrl 6), also in Clove N
 | "what did I research last week?" | finished jobs, research and lookups, by words and by date |
 | "be brief" / "call me boss" / "just show confirmations" | how CLOVE talks: brief, normal or detailed; what it calls you; quick confirmations spoken, shown or silent |
 | "talk like me" / "be a butler again" | the persona: **friend** talks the way you do (Hinglish, short, dry humour, no "sir"), with a few of your own recent messages as its example; **butler** is the polite default |
-| "write replies as me" / "replies as CLOVE" | auto-replies (Preferences › Reply to messages for me) written in your own voice, or saying they're from CLOVE |
+| "write replies as me" / "replies as CLOVE" | auto-replies (Preferences › Replies) written in your own voice, or saying they're from CLOVE |
 | "quiet hours 22:30 to 7am", "make Priya a VIP", "never read out Instagram" | notification rules: VIPs and urgent words are read out at once; muted apps only show on Clove Notch; quiet hours hold everything except an urgent VIP, with one summary after |
 | "I prefer Firefox for banking" | a preference it follows from then on; it also notices ones you show in conversation |
 | "how are you doing?" / "what have you learned about me?" | its own numbers (actions that worked, reply speed, how often you cut it short) and what it changed because of them |
@@ -456,6 +456,32 @@ It keeps learning: before replying in a WhatsApp chat it reads the chat (your li
 echoes of what you send are added too. Newest lines win. Lines with links, numbers, e-mail addresses, anything
 romantic or sexual, and slurs are never kept; swearing is used only with the person you swear with. Written as you,
 a reply still never flirts, promises, plans or answers anything that needs you: those are skipped and you're asked.
+
+### Asking before replying
+
+Chrome shows every unread WhatsApp notification again when it starts, so after a restart CLOVE used to open one tab
+per notification and answer each one. Now messages that arrive together are looked at together, each chat is read
+before anything is sent, and anyone whose last message in the chat is yours is never answered. **Reply mode** says
+when CLOVE asks you first (Preferences › Replies, or just say it):
+
+| Mode | What it does |
+|---|---|
+| **Smart** (default) | a fresh message is answered by itself; after CLOVE or Chrome starts, when three or more people write at once, or once you've been away from the PC 30 minutes (`reply_ask_after`), it lists who wrote and asks who to reply to |
+| **Always ask** | never replies until you pick who |
+| **Automatic** | replies by itself as before, one chat at a time, still skipping chats you've already answered |
+
+| Say (or tell Hermes on Telegram) | What happens |
+|---|---|
+| "ask me first before replying" / "smart replies" / "reply automatically" | switches the reply mode |
+| "ask me after an hour away" | how long away in Smart before CLOVE asks |
+| "reply to 1 and 3" / "reply to Sam" / "reply to all" | replies only to those people, one chat at a time; anyone you've answered in the meantime is skipped |
+| "reply to Sam: 6 baje call karta hu" | sends your exact words to Sam |
+| "skip Mum" / "skip all" | leaves them; nothing is sent |
+
+At the PC the question is read out once (not during quiet hours, a meeting, Do Not Disturb or sleep) and shows on the
+**Today** page as **Who should I reply to?**, with Reply and Skip for each person. While you're away it goes to your
+Telegram bot once, and what was sent is texted back after you answer on Hermes. Unanswered questions are dropped after
+12 hours. The control socket (`ctl.py`) takes `reply mode ask` (or `smart`, `auto`), `reply choose <who>` and `reply skip <who>`.
 
 ## Looking after him, his days and his work
 

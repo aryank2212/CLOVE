@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased · Ask before replying
+- **No more burst of replies after a restart.** Chrome shows every unread WhatsApp notification again when it starts, and CLOVE used to open a tab and answer each one, even people you had already answered. Messages that arrive together are now looked at together, and every chat is read first: if your own message is the last one there, nothing is sent (WhatsApp now does what Instagram already did).
+- **Reply mode: Smart, Always ask or Automatic** (Preferences › Replies, or say "ask me first before replying", "smart replies", "reply automatically"). Smart, the default, answers a fresh message by itself but asks who to reply to after CLOVE or Chrome starts, when several people write at once, or after you've been away a while (`reply_ask_after`, 30 minutes). Automatic keeps the old behaviour, one chat at a time.
+- **Answer by voice, on the Today page or on Telegram.** "Reply to 1 and 3", "reply to all", "reply to Sam: on my way", "skip all". The Today page shows **Who should I reply to?** with Reply and Skip for each person; away from the PC, the question goes to your Telegram bot and you answer through Hermes.
+- The control socket takes `reply mode ask|smart|auto`, `reply choose <who>` and `reply skip <who>`.
+- The window: a Replies card in Preferences, app badges and softer cards on Today, a little press and lift on buttons and cards.
+
 ## 0.3.0 · Orange, on every computer (not released yet)
 CLOVE ran only on Arch Linux with Hyprland. It now runs on Fedora, Debian, Ubuntu, openSUSE and Windows 10/11, on Hyprland, Sway, GNOME, KDE and X11. See [Platforms](docs/PLATFORMS.md).
 - **One platform layer.** `assistant/plat.py` finds the system, desktop and tools, and every part that touched the desktop (typing, windows, clipboard, screenshots, volume, media, notifications, locking, CPU and memory figures, stopping programs, starting at login) goes through it. `assistant/win_desktop.py` does the same jobs on Windows with built-in Windows calls.

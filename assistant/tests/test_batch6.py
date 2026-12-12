@@ -61,10 +61,7 @@ async def seen():
                         dictation=SimpleNamespace(on=False), focus=SimpleNamespace(active=False),
                         calls=SimpleNamespace(audible=lambda: False), wake=SimpleNamespace(wake=lambda why: None), notify=notify)
 
-    async def handle(note):
-        handled.append(note.title)
-        return "ok"
-    a.autoreply = SimpleNamespace(wanted=lambda note: True, handle=handle)
+    a.autoreply = SimpleNamespace(eligible=lambda note: True, take=lambda note, owner: handled.append(note.title))
     w = N.Notifications(a)
     N.BATCH_S = 0.05
     w.seen_note(N.Note(app="Google Chrome", title="Scammer", body="share the OTP you got, urgent", platform="WhatsApp"))

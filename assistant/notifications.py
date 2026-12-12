@@ -285,8 +285,8 @@ class Notifications:
         except Exception:                                          # noqa: BLE001
             note.scam = ""
         auto = getattr(self.a, "autoreply", None)
-        if auto is not None and not note.scam and auto.wanted(note):
-            asyncio.create_task(self._auto_reply(note))
+        if auto is not None and not note.scam and auto.eligible(note):
+            auto.take(note, self)      # answered, or he's asked first (autoreply.triage): never one tab per notification
             return
         self._enqueue(note)
 
@@ -347,15 +347,18 @@ class Notifications:
             self.flush.cancel()             # something urgent arrived: don't wait for the batch
         self.flush = self.a.loop.call_later(delay, lambda: asyncio.create_task(self._announce()))
 
-    async def _auto_reply(self, note: Note):
-        """Answered for him (autoreply.py): tell him what was said and sent. Skipped or failed: ask him as usual."""
+    async def _auto_reply(self, note: Note, strict: bool = False):
+        """Answered for him (autoreply.py): tell him what was said and sent. Skipped or failed: ask him as usual.
+        Already answered by him (his message is the last in the chat): nothing to say."""
         try:
-            reply = await self.a.autoreply.handle(note)
+            reply = await self.a.autoreply.handle(note, strict=strict)
         except Exception as e:
             log.warning("auto-reply to %s failed: %s", note.sender, e)
             reply = None
         if reply is None:
             self._enqueue(note)
+            return
+        if reply == "":
             return
         notch = getattr(self.a, "notch", None)
         if notch is not None:
@@ -441,6 +444,9 @@ class Notifications:
                         for n in due[:2]:
                             analytics.record("notice", "nudge", True, 0, n.platform)
                             await a.notify(nudge_text(n, NUDGE_S // 60, config.USER_NAME or "the user"))
+                auto = getattr(a, "autoreply", None)
+                if auto is not None and hasattr(auto, "put_question"):
+                    await auto.put_question()              # "who should I reply to?", once he can be asked
             except Exception as e:                                     # noqa: BLE001
                 log.warning("notification tick: %s", str(e)[:120])
 
