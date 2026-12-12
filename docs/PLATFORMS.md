@@ -13,7 +13,7 @@ your computer and the one command that fills any gap.
 | System | Python | Status |
 |---|---|---|
 | Arch Linux, EndeavourOS, Manjaro, CachyOS | 3.12+ | Used daily (Hyprland). |
-| Fedora 40 and newer | 3.12+ | Supported, checked in CI. |
+| Fedora 40 and newer | 3.12+ | Supported, checked in CI. Fedora 45 comes with Python 3.15, which CLOVE's on-device speech isn't built for yet: run `sudo dnf install python3.14` before installing to keep it, or CLOVE talks through Gemini only. |
 | Debian 12 (bookworm) and newer | 3.11 | Supported, checked in CI. |
 | Ubuntu 24.04, Mint 22, Pop!_OS 24.04 | 3.12 | Supported, checked in CI. |
 | openSUSE Tumbleweed | 3.11+ | Supported, checked in CI. |

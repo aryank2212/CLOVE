@@ -7,6 +7,7 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -106,7 +107,8 @@ class LocalBrain:
             return self._avail
         why = ""
         if any(importlib.util.find_spec(m) is None for m in ("ollama", "faster_whisper", "kokoro_onnx")):
-            why = "Python packages missing (pip install -r requirements.txt)"
+            why = ("Python packages missing (pip install -r requirements.txt)" if sys.version_info < (3, 15) else
+                   "on-device speech needs Python 3.14 or older; install python3.14 and run install.sh again")
         elif not (shutil.which("ollama") or (Path.home() / ".local/bin/ollama").exists()):
             why = "Ollama isn't installed (run scripts/install_local.sh)"
         else:

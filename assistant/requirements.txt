@@ -13,5 +13,7 @@ comtypes>=1.4; sys_platform == "win32"
 psutil>=6; sys_platform == "win32"
 # local Qwen brain and on-device speech (see scripts/install_local.sh); they run on the CPU without a GPU
 ollama>=0.6
-faster-whisper>=1.2
-kokoro-onnx>=0.4
+# Their speech libraries (onnxruntime, kokoro-onnx) have no builds for Python 3.15 yet, so there they're left out and
+# CLOVE talks through Gemini only; install.sh picks an older Python (python3.14 … 3.11) when one is installed.
+faster-whisper>=1.2; python_version < "3.15"
+kokoro-onnx>=0.4; python_version < "3.15"

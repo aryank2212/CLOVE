@@ -5,6 +5,7 @@ order; when all are out of quota Clove hands over to Qwen by himself.
 """
 import asyncio
 import logging
+import sys
 import time
 from types import SimpleNamespace
 
@@ -33,7 +34,8 @@ class HybridBrain(LocalBrain):
         if not self.a.client:
             return False, "no GEMINI_API_KEY in .env"
         if any(importlib.util.find_spec(m) is None for m in ("faster_whisper", "kokoro_onnx")):
-            return False, "speech packages missing (pip install -r requirements.txt)"
+            return False, ("speech packages missing (pip install -r requirements.txt)" if sys.version_info < (3, 15) else
+                          "on-device speech needs Python 3.14 or older; install python3.14 and run install.sh again")
         return True, ""
 
     async def prepare(self):
