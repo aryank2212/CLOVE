@@ -85,6 +85,7 @@ class Assistant:
         self.brains: dict = {}        # name -> brain, filled in by Clove
         self.active = ""              # name of the brain currently listening and speaking
         self.switching = ""           # name of the brain being warmed up for a switch
+        self.quota_from = ""          # the brain that ran out of Gemini quota, to go back to later
         # Restore saved voice preference (Clove/Rose) across restarts
         try:
             saved = VOICE_FILE.read_text().strip()
@@ -950,6 +951,13 @@ class Assistant:
         except Exception as e:
             log.warning("phone inbox stopped: %s", e)
 
+    async def _friend_link(self):
+        import friend_link
+        try:
+            await friend_link.run(self)
+        except Exception as e:
+            log.warning("friend link stopped: %s", e)
+
     async def _hermes_link(self):
         import hermes_link
         try:
@@ -992,7 +1000,7 @@ class Assistant:
         voicegate.gate.on_enrolled = lambda msg: loop.call_soon_threadsafe(
             lambda: asyncio.create_task(self.notify(f"[System note] Learning his voice has finished: {msg} Tell him in one "
                                                     "short sentence.")))
-        tasks = [asyncio.create_task(c) for c in (self._ticker(), self._agenda(), self._watch_audio_route(), self._narrator(), self._memory_keeper(), self._screen_feeder(), self._ctl(), self._hermes_link(), self._phone(), self.messages.run(), self.away.run(), self.call_watch.run(), self.instagram.run(), self.media.run(),
+        tasks = [asyncio.create_task(c) for c in (self._ticker(), self._agenda(), self._watch_audio_route(), self._narrator(), self._memory_keeper(), self._screen_feeder(), self._ctl(), self._hermes_link(), self._friend_link(), self._phone(), self.messages.run(), self.away.run(), self.call_watch.run(), self.instagram.run(), self.media.run(),
                                                      self.dashboard.run(), self._proactive())]
         self.send_engine()
         if not first:

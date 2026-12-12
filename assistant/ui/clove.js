@@ -500,6 +500,7 @@ function renderRoute() {
   if (!S.conn) { r.textContent = 'Not connected to CLOVE: your text stays here until it reconnects.'; return; }
   if (!e || !e.active) { r.textContent = 'No brain available: add GEMINI_API_KEY to .env or install Qwen (see Preferences).'; return; }
   const where = { gemini: `Gemini Live (${S.info?.live_model || 'cloud'})`, hybrid: `Hybrid · ${S.info?.hybrid_models?.[0] || 'Gemini text'}`,
+                  backup: `${e.brains?.backup?.label || 'Backup'} · your own key`,
                   qwen: `Qwen on this PC (${S.info?.local_model || 'local'})` }[e.active] || e.active;
   r.textContent = `${where} · Enter sends, Shift+Enter adds a line`;
 }
@@ -548,7 +549,7 @@ function renderSettings() {
   $('settings').innerHTML = `
   <div class="label">Brain</div><div class="card">
     <div class="row"><div class="lab">Who listens and answers<small>Unavailable ones say why when you point at them.</small></div>
-      <div class="seg" role="group" aria-label="Brain">${['gemini', 'hybrid', 'qwen'].map(k => `<button data-brain="${k}">${esc(e.brains?.[k]?.label || k)}</button>`).join('')}</div></div>
+      <div class="seg" role="group" aria-label="Brain">${['gemini', 'hybrid', 'backup', 'qwen'].filter(k => k !== 'backup' || e.brains?.backup?.ok).map(k => `<button data-brain="${k}">${esc(e.brains?.[k]?.label || k)}</button>`).join('')}</div></div>
     <div class="row"><div class="lab">Models<small class="mono">Live ${esc(i.live_model)} · Hybrid ${esc((i.hybrid_models || []).join(', '))} · Qwen ${esc(i.local_model)} at ${esc(i.ollama)}</small>
       <small>Set in .env: GEMINI_MODEL, HYBRID_MODELS, LOCAL_MODEL, OLLAMA_HOST. Restart CLOVE after a change.</small></div></div>
     <div class="row"><div class="lab">Gemini API key<small>${i.key ? 'Set in .env. It is never shown here.' : 'Missing: add GEMINI_API_KEY to .env.'}</small></div>
@@ -772,6 +773,7 @@ function renderAnalytics() {
     <div class="row"><div class="lab">Nothing leaves this PC<small>Offline mode: Qwen answers on this PC; lookups, summaries, drafts, Telegram and cloud agents are refused until you turn it off.</small></div>
       <button class="switch" role="switch" aria-checked="${!!d.privacy?.offline}" aria-label="Offline mode" data-offline></button></div>
     <div class="chips" style="margin-top:6px">${(d.privacy?.today || []).length ? d.privacy.today.map(x => `<span class="chip plain"><b>${x.count}</b> ${esc(x.service)}</span>`).join('') : '<span class="quiet">Nothing has gone to a cloud service today.</span>'}</div>
+    ${d.privacy?.who_sees ? `<div class="quiet" style="margin-top:6px">${esc(d.privacy.who_sees)}</div>` : ''}
   </div>
   <div class="cols2">
     <div><div class="label">Practice</div><div class="card">${d.practice?.cards ? `<div class="chips"><span class="chip plain"><b>${d.practice.cards}</b> cards</span><span class="chip plain"><b>${d.practice.learned}</b> learned</span><span class="chip plain"><b>${d.practice.due}</b> due now</span><span class="chip plain"><b>${d.practice.streak}</b>-day streak</span>${d.practice.right_week != null ? `<span class="chip plain"><b>${d.practice.right_week}%</b> right this week</span>` : ''}</div>` : '<div class="quiet">No cards yet. Say “make me ten cards on binary trees”, then “quiz me”.</div>'}</div></div>
@@ -917,7 +919,7 @@ document.addEventListener('keydown', e => {
   else if (mod && k === '/') { e.preventDefault(); show('chat'); input.focus(); }
   else if (mod && /^[1-6]$/.test(k)) { e.preventDefault(); show(VIEWS[+k - 1]); }
   else if (e.altKey && k === 'b') {
-    const order = ['gemini', 'hybrid', 'qwen'].filter(b => S.engine?.brains?.[b]?.ok);
+    const order = ['gemini', 'hybrid', 'backup', 'qwen'].filter(b => S.engine?.brains?.[b]?.ok);
     const next = order[(order.indexOf(S.engine?.active) + 1) % order.length]; if (next) send({ type: 'engine', value: next });
   } else if (k === 'escape' && !$('palette').classList.contains('on') && S.state === 'speaking') send({ type: 'stop' });
 });

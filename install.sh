@@ -98,7 +98,13 @@ fi
 ok "Python packages installed"
 
 env="$app/.env"
-if [ ! -f "$env" ]; then
+if [ ! -f "$env" ] && [ -f "$app/friend.env" ]; then
+  # A friend build: its own setup asks for your name, your own keys, voice and how much control CLOVE gets.
+  cp "$app/friend.env" "$env"
+  chmod 600 "$env"
+  "$app/.venv/bin/python" "$app/friend_setup.py" || warn "Setup skipped: run  assistant/.venv/bin/python assistant/friend_setup.py  later"
+  ok "Settings saved: assistant/.env"
+elif [ ! -f "$env" ]; then
   cp "$app/.env.example" "$env"
   chmod 600 "$env"
   read -r -p "  Your first name (how CLOVE addresses you, Enter to skip): " name

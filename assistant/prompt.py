@@ -225,7 +225,9 @@ def system_prompt(active: str = "gemini") -> str:
     import interaction
     opening, address_line, voice_style = persona()
     user = config.USER_NAME or "the user"
-    return interaction.address_examples(SYSTEM).format(opening=opening.format(user=user, os=this_pc()), address_line=address_line, user=config.USER_NAME or "the user", machines=_machines(), os=this_pc(), projects=config.PROJECTS_DIR, root=config.ROOT, active=active,
+    # Only CLOVE's own wording gets the user's pronouns; memory and day notes keep the words they were written in.
+    opening, address_line, voice_style = pronouns(opening), pronouns(address_line), pronouns(voice_style)
+    return pronouns(interaction.address_examples(SYSTEM)).format(opening=opening.format(user=user, os=this_pc()), address_line=address_line, user=config.USER_NAME or "the user", machines=_machines(), os=this_pc(), projects=config.PROJECTS_DIR, root=config.ROOT, active=active,
                          bookmarks=_bookmark_names(), daymemory=DayMemory().prompt_block(),
                          routinestate=open_conversations(), memory=memory.prompt_block(),
                          voice_style=voice_style) + (("\n\n" + _extras()) if _extras() else "")
@@ -286,7 +288,8 @@ def local_system_prompt() -> str:
     opening, address_line, voice_style = persona()
     user = config.USER_NAME or "the user"
     import interaction
-    return interaction.address_examples(LOCAL).format(opening=opening.format(user=user, os=this_pc()).replace(" with full access to his PC", " on his PC"),
+    opening, address_line, voice_style = pronouns(opening), pronouns(address_line), pronouns(voice_style)
+    return pronouns(interaction.address_examples(LOCAL)).format(opening=opening.format(user=user, os=this_pc()).replace(" with full access to his PC", " on his PC").replace(" with full access to her PC", " on her PC").replace(" with full access to their PC", " on their PC"),
                         address_line=address_line, user=config.USER_NAME or "the user", machines=_machines(), os=this_pc(), projects=config.PROJECTS_DIR, bookmarks=_bookmark_names(12),
                         day_state=state, memory=memory.prompt_block(8, short=True),
                         voice_style=voice_style) + (("\n\n" + _extras(True)) if _extras(True) else "")
@@ -331,3 +334,25 @@ def vocabulary() -> str:
     names = f" Names: {', '.join(own)}." if own else ""
     marks = f" Bookmarks: {_bookmark_names(6)}."
     return base + (marks if len(base + marks + names) <= 600 else "") + names   # ~600 characters fit in 223 tokens
+
+
+# CLOVE's instructions were written about a "he". A build for someone else uses their pronouns (USER_PRONOUNS).
+_SHE = [(r"\bhimself\b", "herself"), (r"\bHimself\b", "Herself"), (r"\bhim\b", "her"), (r"\bHim\b", "Her"),
+        (r"\bhis\b", "her"), (r"\bHis\b", "Her"), (r"\bhe\b", "she"), (r"\bHe\b", "She"),
+        (r'"sir"', '"ma\'am"'), (r"\bsir\b", "ma'am")]
+_THEY = [(r"\bhe is\b", "they are"), (r"\bHe is\b", "They are"), (r"\bhe's\b", "they're"), (r"\bHe's\b", "They're"),
+         (r"\bhe was\b", "they were"), (r"\bhe has\b", "they have"), (r"\bHe has\b", "They have"),
+         (r"\bhe does\b", "they do"), (r"\bhe doesn't\b", "they don't"), (r"\bHe doesn't\b", "They don't"),
+         (r"\bhimself\b", "themselves"), (r"\bhim\b", "them"), (r"\bHim\b", "Them"),
+         (r"\bhis\b", "their"), (r"\bHis\b", "Their"), (r"\bhe\b", "they"), (r"\bHe\b", "They")]
+
+
+def pronouns(text: str, who: str | None = None) -> str:
+    """Rewrite the he/him/his written about the user for USER_PRONOUNS (she or they). Unchanged for he."""
+    who = (who or config.USER_PRONOUNS or "he").lower()
+    table = _SHE if who.startswith("she") else _THEY if who.startswith("they") else None
+    if not table:
+        return text
+    for pat, rep in table:
+        text = re.sub(pat, rep, text)
+    return text

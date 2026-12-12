@@ -62,7 +62,14 @@ if ((Have "nvidia-smi") -and ((nvidia-smi 2>$null) -ne $null)) {
 Ok "Python packages installed"
 
 $envFile = Join-Path $app ".env"
-if (-not (Test-Path $envFile)) {
+$friendEnv = Join-Path $app "friend.env"
+if (-not (Test-Path $envFile) -and (Test-Path $friendEnv)) {
+    # A friend build: its own setup asks for your name, your own keys, voice and how much control CLOVE gets.
+    Copy-Item $friendEnv $envFile
+    & $venvPy (Join-Path $app "friend_setup.py")
+    if ($LASTEXITCODE) { Warn "Setup skipped: run  assistant\.venv\Scripts\python.exe assistant\friend_setup.py  later" }
+    Ok "Settings saved: assistant\.env"
+} elseif (-not (Test-Path $envFile)) {
     $lines = Get-Content (Join-Path $app ".env.example")
     $name = Read-Host "  Your first name (how CLOVE addresses you, Enter to skip)"
     $name = ($name -replace "[^A-Za-z -]", "")
