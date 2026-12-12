@@ -1,0 +1,108 @@
+# Builds CLOVE's .deb (Debian, Ubuntu, Mint), .rpm (Fedora, openSUSE) and .pkg.tar.zst (Arch) from one description.
+# Run packaging/build-linux.sh, which stages the files and calls nfpm (https://nfpm.goreleaser.com) for each format.
+name: clove
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: 1
+section: utils
+priority: optional
+maintainer: R. Aryan <noreply@github.com>   # change to the address you want on the packages
+description: |
+  CLOVE, a voice assistant that runs your computer.
+  Talk to it, and it opens apps, controls media, reads your screen, drives Chrome
+  and hands coding work to agents. Run `clove --setup` once after installing.
+homepage: https://github.com/aryank2212/CLOVE
+license: AGPL-3.0
+
+contents:
+  - src: ./build/stage/assistant
+    dst: /opt/clove/assistant
+    type: tree
+  - src: ./build/stage/LICENSE
+    dst: /opt/clove/LICENSE
+  - src: ./build/stage/README.md
+    dst: /opt/clove/README.md
+  - src: ./packaging/linux/clove
+    dst: /usr/bin/clove
+    file_info: {mode: 0755}
+  - src: ./packaging/linux/clove.desktop
+    dst: /usr/share/applications/clove.desktop
+  - src: ./notch/branding/clove-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/clove.png
+  - src: ./notch/branding/clove-icon.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/clove.svg
+  # Clove Notch, built by build-linux.sh (or the release workflow) before packaging.
+  - src: ./build/notch/clove-notch
+    dst: /usr/bin/clove-notch
+    file_info: {mode: 0755}
+  - src: ./build/notch/clove-notch-hook
+    dst: /usr/bin/clove-notch-hook
+    file_info: {mode: 0755}
+
+overrides:
+  deb:
+    depends:
+      - python3 (>= 3.11)
+      - python3-venv
+      - python3-pip
+      - libportaudio2
+      - libnotify-bin
+      - xdg-utils
+      - pulseaudio-utils
+      - libwebkit2gtk-4.1-0
+      - libgtk-3-0
+      - libgtk-layer-shell0
+    recommends:
+      - wl-clipboard
+      - xclip
+      - xdotool
+      - ydotool
+      - grim
+      - playerctl
+      - python3-gi
+      - bluez
+  rpm:
+    depends:
+      - python3 >= 3.11
+      - python3-pip
+      - portaudio
+      - libnotify
+      - xdg-utils
+      - pulseaudio-utils
+      - webkit2gtk4.1
+      - gtk3
+      - gtk-layer-shell
+    recommends:
+      - wl-clipboard
+      - xclip
+      - xdotool
+      - ydotool
+      - grim
+      - playerctl
+      - python3-gobject
+      - bluez
+  archlinux:
+    depends:
+      - python
+      - portaudio
+      - libnotify
+      - xdg-utils
+      - libpulse
+      - webkit2gtk-4.1
+      - gtk3
+      - gtk-layer-shell
+    # pacman has no "recommends"; these show as optional dependencies.
+    suggests:
+      - wl-clipboard
+      - xclip
+      - xdotool
+      - ydotool
+      - grim
+      - playerctl
+      - python-gobject
+      - bluez-utils
+
+scripts:
+  postinstall: ./packaging/linux/postinstall.sh

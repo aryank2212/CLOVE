@@ -10,6 +10,10 @@ def _connected_phones() -> int:
     return len([ln for ln in out.splitlines() if ln.strip()])
 
 async def monitor(on_away, on_back, poll: float = 5.0):
+    import shutil
+    if not shutil.which("bluetoothctl"):
+        log.info("presence lock off: it follows your phone over Bluetooth with bluetoothctl (BlueZ, Linux)")
+        return
     was_away = False
     while True:
         try:
@@ -25,9 +29,10 @@ async def monitor(on_away, on_back, poll: float = 5.0):
         await asyncio.sleep(poll)
 
 def lock_screen() -> str:
-    subprocess.run(["loginctl", "lock-session"], capture_output=True, timeout=5)
-    return "screen locked"
+    import plat
+    return "screen locked" if plat.lock_screen() else "couldn't lock the screen on this desktop"
 
 def pause_media() -> str:
-    subprocess.run(["playerctl", "pause"], capture_output=True, timeout=5)
+    import desktop
+    desktop.media("pause")
     return "media paused"

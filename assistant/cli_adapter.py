@@ -9,11 +9,11 @@ final answer comes back on stdout and Clove speaks it.
 import asyncio
 import os
 import shlex
-import signal
 import time
 from dataclasses import dataclass
 
 import config
+import plat
 import machines
 
 NOTE = ("You were started by Clove, {user}'s voice assistant, on the machine '{machine}'. Nobody is at this "
@@ -184,7 +184,7 @@ async def _exec(cli: str, machine: str, task: str, workdir: str, timeout: int, o
     wd = workdir or "~"
     wd_q = "~" if wd == "~" else shlex.quote(os.path.expanduser(wd) if machine == "local" else wd)
     script = f'T="$(cat)"; cd {wd_q} 2>/dev/null || cd ~; NO_COLOR=1 {_command(cli, machine)} 2>&1'
-    argv = ["bash", "-c", script] if machine == "local" else machines.ssh_argv(machine, script)
+    argv = [plat.bash(), "-c", script] if machine == "local" else machines.ssh_argv(machine, script)
     prompt = NOTE.format(user=config.USER_NAME, machine=machine) + task
     proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                                                 stderr=asyncio.subprocess.STDOUT, start_new_session=True)
@@ -193,16 +193,10 @@ async def _exec(cli: str, machine: str, task: str, workdir: str, timeout: int, o
     try:
         out, _ = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout)
     except asyncio.TimeoutError:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+        plat.kill_tree(proc.pid)
         return RunResult(f"{cli}@{machine}", False, "", f"timed out after {timeout // 60} min", time.time() - started)
     except asyncio.CancelledError:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+        plat.kill_tree(proc.pid)
         raise
     text = out.decode(errors="replace").strip()
     rc, dur = proc.returncode, time.time() - started

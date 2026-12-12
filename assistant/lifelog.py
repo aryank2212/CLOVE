@@ -292,9 +292,8 @@ async def run(a):
     await asyncio.sleep(30)
     while True:
         try:
-            r = await asyncio.to_thread(subprocess.run, ["wl-paste", "--no-newline", "--type", "text"],
-                                        capture_output=True, text=True, timeout=3)
-            cur = r.stdout if r.returncode == 0 else ""
+            import plat
+            cur = await asyncio.to_thread(plat.clipboard_get) or ""
             if cur and cur != last:
                 last = cur
                 await asyncio.to_thread(clip_seen, cur)

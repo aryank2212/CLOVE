@@ -6,8 +6,14 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # checkout moves, is merged, or sits on a drive that is mounted late.
 dir="${XDG_DATA_HOME:-$HOME/.local/share}/clove/chrome_extension"
 mkdir -p "$dir" && cp -f "$here"/chrome_extension/{manifest.json,background.js,lib.js,popup.js,popup.html,wake.js} "$dir"/
-if command -v wl-copy >/dev/null; then printf %s "$dir" | wl-copy; elif command -v xclip >/dev/null; then printf %s "$dir" | xclip -selection clipboard; fi
-if [ "$1" = edge ]; then nohup microsoft-edge "edge://extensions" >/dev/null 2>&1 & else nohup google-chrome "chrome://extensions" >/dev/null 2>&1 & fi
+if command -v wl-copy >/dev/null; then printf %s "$dir" | wl-copy; elif command -v xclip >/dev/null; then printf %s "$dir" | xclip -selection clipboard; elif command -v xsel >/dev/null; then printf %s "$dir" | xsel -ib; fi
+if [ "${1:-}" = edge ]; then
+  browser=$(command -v microsoft-edge microsoft-edge-stable | head -n1); page="edge://extensions"
+else
+  browser=$(command -v google-chrome google-chrome-stable chromium chromium-browser | head -n1); page="chrome://extensions"
+fi
+if [ -n "$browser" ]; then nohup "$browser" "$page" >/dev/null 2>&1 &
+else echo "Chrome isn't installed, so open $page in your browser yourself."; fi
 cat <<MSG
 In the page that just opened:
   1. Turn on "Developer mode" (top right)

@@ -294,18 +294,8 @@ def local_system_prompt() -> str:
 
 def this_pc() -> str:
     """What this PC runs, read once: the distribution, its package manager, the desktop and the session type."""
-    import os
-    import platform
-    from desktop import system_package_manager
-    try:
-        rel = platform.freedesktop_os_release()
-        distro = rel.get("PRETTY_NAME") or rel.get("NAME", "Linux")
-    except OSError:
-        distro = "Linux"
-    pm = system_package_manager()
-    desk = os.environ.get("XDG_CURRENT_DESKTOP", "") or "unknown desktop"
-    session = os.environ.get("XDG_SESSION_TYPE", "") or ("wayland" if os.environ.get("WAYLAND_DISPLAY") else "")
-    return f"{distro}{', packages with ' + pm if pm else ''}, {desk}{' on ' + session.title() if session else ''}"
+    import plat
+    return plat.describe()
 
 
 def _machines() -> str:

@@ -3,8 +3,8 @@ Screenshots live only in memory and a private tmpfs folder; the file is deleted 
 import io
 import json
 import logging
+import os
 import re
-import subprocess
 from pathlib import Path
 
 from google.genai import types
@@ -27,11 +27,19 @@ def _os() -> str:
 
 
 def capture() -> Image.Image:
-    """Blocking: full-resolution screenshot via the xdg-desktop-portal (works on GNOME Wayland)."""
-    r = subprocess.run(["/usr/bin/python3", str(HELPER), "20"], capture_output=True, text=True, timeout=40)
-    if r.returncode != 0:
-        raise RuntimeError(r.stderr.strip() or "screenshot failed")
-    src = Path(r.stdout.strip())
+    """Blocking: a full-resolution screenshot with the best tool here: grim on Hyprland/Sway, the xdg-desktop-portal
+    on GNOME, KDE and other Wayland desktops, Pillow on X11 and Windows (plat.screenshot_png)."""
+    import tempfile
+
+    import plat
+    fd, name = tempfile.mkstemp(prefix="clove-shot-", suffix=".png", dir=str(plat.runtime_dir()))
+    os.close(fd)
+    src = Path(name)
+    try:
+        plat.screenshot_png(src, HELPER, 20)
+    except Exception:
+        src.unlink(missing_ok=True)
+        raise
     try:
         img = Image.open(src)
         img.load()

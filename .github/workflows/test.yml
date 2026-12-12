@@ -1,0 +1,87 @@
+# Checks that CLOVE installs and starts its parts on each system it supports: Arch, Fedora, Debian, Ubuntu,
+# openSUSE and Windows. Runs on every push and pull request.
+name: platforms
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: ${{ matrix.distro }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: archlinux
+            image: archlinux:latest
+            setup: pacman -Syu --noconfirm --needed python python-pip portaudio libnotify git
+          - distro: fedora
+            image: fedora:latest
+            setup: dnf install -y python3 python3-pip portaudio libnotify git
+          - distro: debian-12
+            image: debian:bookworm
+            setup: apt-get update && apt-get install -y python3 python3-venv python3-pip libportaudio2 libnotify-bin git
+          - distro: ubuntu-24.04
+            image: ubuntu:24.04
+            setup: apt-get update && apt-get install -y python3 python3-venv python3-pip libportaudio2 libnotify-bin git
+          - distro: opensuse-tumbleweed
+            image: opensuse/tumbleweed
+            setup: zypper -n install python3 python3-pip portaudio libnotify-tools git tar gzip
+    container: ${{ matrix.image }}
+    steps:
+      - name: System packages
+        run: ${{ matrix.setup }}
+      - uses: actions/checkout@v4
+      - name: What CLOVE sees here
+        run: python3 assistant/plat.py && echo "Installer would ask for:" && python3 assistant/plat.py --packages
+      - name: Python packages
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet -r assistant/requirements.txt
+      - name: Shell scripts parse
+        run: |
+          for f in install.sh assistant/run.sh assistant/install_extension.sh assistant/scripts/*.sh packaging/build-linux.sh; do bash -n "$f"; done
+          sh -n packaging/linux/clove
+      - name: Platform tests
+        working-directory: assistant
+        run: /tmp/venv/bin/python tests/test_platforms.py
+      - name: Every module imports
+        working-directory: assistant
+        run: |
+          /tmp/venv/bin/python - <<'PY'
+          import importlib, pathlib, sys
+          skip = {"claude_view", "oc_view", "agent"}   # scripts that need arguments or start CLOVE
+          bad = []
+          for p in sorted(pathlib.Path(".").glob("*.py")):
+              if p.stem in skip: continue
+              try: importlib.import_module(p.stem)
+              except Exception as e: bad.append(f"{p.stem}: {type(e).__name__}: {e}")
+          print("\n".join(bad) or "all modules import")
+          sys.exit(1 if bad else 0)
+          PY
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python packages
+        run: python -m pip install --quiet -r assistant/requirements.txt
+      - name: What CLOVE sees here
+        run: python assistant/plat.py
+      - name: Platform tests (imports every module on real Windows)
+        working-directory: assistant
+        run: python tests/test_platforms.py
+      - name: PowerShell scripts parse
+        shell: pwsh
+        run: |
+          foreach ($f in @("install.ps1", "assistant/scripts/install_autostart.ps1", "assistant/scripts/install_extension.ps1", "packaging/build-windows.ps1")) {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs) | Out-Null
+            if ($errs) { $errs | ForEach-Object { Write-Error "${f}: $_" }; exit 1 }
+          }

@@ -211,13 +211,9 @@ def wer(ref: str, hyp: str, hinglish: bool = False) -> float:
 
 
 def _ctl(cmd: str) -> str:
-    import socket
+    import ctl_link
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(5)
-            s.connect(str(config.STATE_DIR / "ctl.sock"))
-            s.sendall(cmd.encode() + b"\n")
-            return s.recv(4096).decode(errors="replace").strip()
+        return ctl_link.send(cmd, 5)
     except OSError:
         return ""
 

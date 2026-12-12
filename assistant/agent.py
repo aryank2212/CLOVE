@@ -1,7 +1,6 @@
 """Clove entry point.  ./run.sh [--text] [--devices] [--list-models] [--no-window] [--background]"""
 import argparse
 import asyncio
-import fcntl
 import logging
 import logging.handlers
 import signal
@@ -43,10 +42,18 @@ def prune_tasks(days: int = 7):
 def single_instance(quiet: bool = False):
     """Two Clove processes would both hear you and do everything twice. If one is already
     running, just bring its window back and exit (quietly, without a window, for the login service)."""
-    fh = open(LOCK, "w")
+    fh = open(LOCK, "a+")
     try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if sys.platform == "win32":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:               # held by the other CLOVE (Linux: BlockingIOError; Windows: errno 13 or 36)
+        if not isinstance(e, (BlockingIOError, PermissionError)) and sys.platform != "win32":
+            raise
         if quiet:
             print("Clove is already running.")
             sys.exit(0)
@@ -68,7 +75,10 @@ async def amain(args):
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):     # Windows: Ctrl+C arrives as KeyboardInterrupt instead
+            signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
 
     holder = {}
     ui = UI(lambda m: holder["j"].on_ui(m) if "j" in holder else None)
@@ -181,7 +191,10 @@ def main():
                     print("  ", m.name)
         import subprocess
         print("Local models (Ollama):")
-        subprocess.run(["ollama", "list"])
+        try:
+            subprocess.run(["ollama", "list"])
+        except OSError:
+            print("   Ollama isn't installed")
         return
 
     setup_logging()

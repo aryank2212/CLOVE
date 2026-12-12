@@ -13,6 +13,8 @@ from pathlib import Path
 import websockets
 from websockets.asyncio.server import serve
 
+import plat
+
 UI_DIR = Path(__file__).parent / "ui"
 ASSETS = {"/clove.css": "text/css; charset=utf-8", "/clove.js": "text/javascript; charset=utf-8",
           "/fonts/Michroma-Regular.ttf": "font/ttf"}
@@ -126,13 +128,13 @@ def open_window(url: str, compact: bool = False):
         subprocess.Popen([notch, "--page", "assistant"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
         return
-    chrome = shutil.which("google-chrome") or shutil.which("google-chrome-stable") or shutil.which("chromium")
+    chrome = plat.chrome_exe()
     if not chrome:
-        subprocess.Popen(["xdg-open", url], start_new_session=True)
+        plat.open_default(url)
         return
     PROFILE.mkdir(parents=True, exist_ok=True)
     size = "380,560" if compact else "1280,800"
     subprocess.Popen([chrome, f"--app={url}", f"--window-size={size}", f"--user-data-dir={PROFILE}",
-                      "--no-first-run", "--no-default-browser-check", "--class=Clove"],
+                      "--no-first-run", "--no-default-browser-check"] + ([] if plat.IS_WINDOWS else ["--class=Clove"]),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)

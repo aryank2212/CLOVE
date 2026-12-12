@@ -128,17 +128,20 @@ class Mic:
     def _open(self, source: str):
         self.source = source
         self._prepare_bluetooth(source)
-        saved = os.environ.get("PIPEWIRE_NODE")
+        keys = ("PIPEWIRE_NODE", "PULSE_SOURCE")          # PipeWire's ALSA layer; PulseAudio's (Debian/Ubuntu without PipeWire)
+        saved = {k: os.environ.get(k) for k in keys}
         if source:
-            os.environ["PIPEWIRE_NODE"] = source          # read by PipeWire's ALSA layer when the stream opens
+            for k in keys:
+                os.environ[k] = source                    # read when the stream opens
         try:
             self._stream = sd.RawInputStream(samplerate=IN_RATE, channels=1, dtype="int16", device=self.device,
                                              blocksize=IN_BLOCK, latency="low", callback=self._cb)
         finally:                                          # scoped: must never redirect the speaker stream
-            if saved is None:
-                os.environ.pop("PIPEWIRE_NODE", None)
-            else:
-                os.environ["PIPEWIRE_NODE"] = saved
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
     def reopen(self, source: str):
         """Switch to another microphone (headphones connected/disconnected) without restarting Clove."""

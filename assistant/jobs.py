@@ -237,11 +237,8 @@ class Jobs:
             job.meta["task"].cancel()
         if job.proc and job.proc.returncode is None:
             if job.kind == "agent":                       # its own session: stop the CLI too, not just bash/ssh
-                import os, signal
-                try:
-                    os.killpg(job.proc.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+                import plat
+                plat.kill_tree(job.proc.pid)
             else:
                 job.proc.terminate()
         self._finish(job, "cancelled", "cancelled by the user")

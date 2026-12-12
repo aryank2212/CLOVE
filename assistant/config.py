@@ -4,8 +4,14 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+import plat
+
 ROOT = Path(__file__).resolve().parent
+# Settings: assistant/.env in a checkout (as always); a packaged install (/opt/clove, Program Files) can't write
+# there, so ~/.config/clove/.env is read too. A setting in the checkout's file wins.
+USER_ENV = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "clove" / ".env"
 load_dotenv(ROOT / ".env")
+load_dotenv(USER_ENV)
 
 
 def _env(name: str, default: str = "") -> str:
@@ -34,7 +40,7 @@ ANTON_ORACLE_TOKEN = _env("ANTON_ORACLE_TOKEN", "")
 
 # Machines Clove controls besides this PC: name=user@host, comma separated (SSH key auth). Clove runs commands,
 # health checks and service actions there itself; <NAME>_SUDO_PASSWORD in .env enables sudo on that machine.
-HOSTNAME = os.uname().nodename
+HOSTNAME = plat.hostname()
 MACHINES = {k.strip().lower(): v.strip() for k, v in
             (x.split("=", 1) for x in _env("MACHINES", "").split(",") if "=" in x)}
 MACHINE_SUDO = {m: _env(f"{m.upper()}_SUDO_PASSWORD") for m in MACHINES}
@@ -187,5 +193,8 @@ VAD_SILENCE_MS = int(_env("VAD_SILENCE_MS", "700"))
 SMART_TURNS = _env("SMART_TURNS", "on").lower() != "off"
 
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "clove"
-RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
-TASKS_DIR = ROOT / "tasks"
+RUNTIME_DIR = plat.runtime_dir()
+# An installed package (.deb, .rpm, Arch, the Windows installer's Program Files copy) keeps CLOVE in a folder
+# you can't write to, so what CLOVE writes goes to your own folders instead.
+PACKAGED = not os.access(ROOT, os.W_OK)
+TASKS_DIR = STATE_DIR / "tasks" if PACKAGED else ROOT / "tasks"

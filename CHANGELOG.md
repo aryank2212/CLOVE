@@ -1,5 +1,17 @@
 # Changes
 
+## 0.3.0 · Orange, on every computer (not released yet)
+CLOVE ran only on Arch Linux with Hyprland. It now runs on Fedora, Debian, Ubuntu, openSUSE and Windows 10/11, on Hyprland, Sway, GNOME, KDE and X11. See [Platforms](docs/PLATFORMS.md).
+- **One platform layer.** `assistant/plat.py` finds the system, desktop and tools, and every part that touched the desktop (typing, windows, clipboard, screenshots, volume, media, notifications, locking, CPU and memory figures, stopping programs, starting at login) goes through it. `assistant/win_desktop.py` does the same jobs on Windows with built-in Windows calls.
+- **Installers for each system.** `install.sh` knows pacman, apt, dnf and zypper and installs only what's missing, after asking. `install.ps1` does the same on Windows (Python, Git for Windows and Ollama through winget, start at login through the Startup folder).
+- **Downloads.** `.deb`, `.rpm` and Arch packages (CLOVE in `/opt/clove`, a `clove` command, `clove --setup` for each person) and a Windows setup `.exe` that needs no administrator rights. A version tag builds them all into a draft release.
+- **The control socket works on Windows** (a local port with a secret token, since Windows has no Unix sockets for this), and so does Clove Notch's pipe.
+- **Starting at login without systemd** (Devuan, Void, some containers): a desktop autostart entry.
+- **"Pause" no longer starts music** on Windows when nothing is playing.
+- **The doctor** says which system it found and the one command for any missing desktop tool.
+- Checked on every change in CI: Arch, Fedora, Debian 12, Ubuntu 24.04, openSUSE and Windows.
+- Not on Windows yet: phone calls through the PC (they need PipeWire) and locking when your phone leaves.
+
 ## 0.2.1 · Orange, Instagram fixes (1 December 2026)
 Found by trying Instagram Web against the real site, which the test pages could not show:
 - **Opening a chat on Instagram** reported "couldn't open that chat" although it had opened (Instagram changes the address without loading a page, which the extension read as a navigation). It now looks at where the click landed.

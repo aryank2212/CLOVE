@@ -187,14 +187,16 @@ class Bridge:
         if time.monotonic() - self._tried_at < RETRY_AFTER_S:      # just tried and failed: don't make him wait again
             return False
         self._tried_at = time.monotonic()
-        import shutil
-        import subprocess
-        running = subprocess.run(["pgrep", "-x", "chrome"], capture_output=True).returncode == 0
+        import plat
+        if plat.IS_WINDOWS:
+            running = "chrome.exe" in plat.out(["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/NH"])
+        else:
+            running = plat.ok(["pgrep", "-x", "chrome"]) or plat.ok(["pgrep", "-x", "chromium"])
         if not running:
-            exe = next((b for b in ("google-chrome", "google-chrome-stable", "chromium") if shutil.which(b)), None)
+            exe = plat.chrome_exe()
             if exe:
                 log.info("starting Chrome for the extension")
-                subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                plat.detach([exe])
         for _ in range(int(wait / 0.5)):
             if self.ws:
                 return True

@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import config
+import plat
 
 log = logging.getLogger("clove.health")
 STATE = Path(os.environ.get("CLOVE_HEALTH_STATE") or config.STATE_DIR / "health.json")
@@ -37,28 +38,25 @@ CACHES = [
 def disks() -> list[dict]:
     """The disks his files live on (home, and / when it is another one)."""
     out, seen = [], set()
-    for p in (HOME, Path("/")):
+    root = Path(os.environ.get("SystemDrive", "C:") + "\\") if os.name == "nt" else Path("/")
+    for p in (HOME, root):
         try:
-            st = os.statvfs(p)
+            u = shutil.disk_usage(p)
             dev = os.stat(p).st_dev
         except OSError:
             continue
         if dev in seen:
             continue
         seen.add(dev)
-        total = st.f_blocks * st.f_frsize
-        free = st.f_bavail * st.f_frsize
-        used = total - st.f_bfree * st.f_frsize
+        total, free, used = u.total, u.free, u.used
         out.append({"path": str(p), "total": total, "free": free, "pct": round(100 * used / total) if total else 0})
     return out
 
 
 def memory_pct() -> int | None:
     try:
-        info = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)
-        total = int(info["MemTotal"].split()[0])
-        avail = int(info["MemAvailable"].split()[0])
-        return round(100 * (total - avail) / total)
+        total, avail = plat.memory()
+        return round(100 * (total - avail) / total) if total else None
     except (OSError, KeyError, ValueError):
         return None
 
@@ -67,7 +65,23 @@ def gb(b: float) -> str:
     return f"{b / 1e9:.1f} GB" if b >= 1e9 else f"{b / 1e6:.0f} MB"
 
 
+def _walk_size(path: Path, deadline: float) -> int:
+    """du for Windows: add up file sizes until the deadline."""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+        if time.monotonic() > deadline:
+            break
+    return total
+
+
 def du(path: Path, timeout: float = 30) -> int:
+    if plat.IS_WINDOWS:
+        return _walk_size(path, time.monotonic() + timeout) if path.exists() else 0
     try:
         r = subprocess.run(["du", "-sxb", str(path)], capture_output=True, text=True, timeout=timeout)
         return int(r.stdout.split()[0]) if r.stdout else 0

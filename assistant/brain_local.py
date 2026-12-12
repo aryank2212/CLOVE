@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import config
+import plat
 import fastpath
 from audio import IN_RATE
 from jobs import Job
@@ -131,10 +132,9 @@ class LocalBrain:
                 return False
         if await asyncio.to_thread(up):
             return
-        if subprocess.run(["systemctl", "--user", "start", "ollama"], capture_output=True).returncode != 0:
-            exe = shutil.which("ollama") or str(Path.home() / ".local/bin/ollama")
-            subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
+        if not plat.start_user_service("ollama"):
+            import ollama_ctl
+            plat.detach([ollama_ctl.ollama_exe(), "serve"])
         for _ in range(60):
             if await asyncio.to_thread(up):
                 return

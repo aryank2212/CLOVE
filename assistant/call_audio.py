@@ -8,6 +8,7 @@ real microphone or speakers:
 Only audio streams that Chrome opens AFTER the call is started are moved (his music or another meeting that was already
 running is never touched), and everything is put back (streams returned, devices unloaded) when the call ends."""
 import json
+import sys
 import logging
 import subprocess
 import threading
@@ -35,6 +36,12 @@ def _is_browser(item: dict) -> bool:
     p = item.get("properties") or {}
     binary = (p.get("application.process.binary") or "").lower()
     return binary in BROWSERS or "chrome" in (p.get("application.name") or "").lower()
+
+
+def supported() -> bool:
+    """Calls route sound through PipeWire/PulseAudio virtual devices, so they work on Linux with pactl only."""
+    import shutil
+    return sys.platform.startswith("linux") and bool(shutil.which("pactl"))
 
 
 class CallAudio:

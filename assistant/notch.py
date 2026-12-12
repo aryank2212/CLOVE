@@ -1,21 +1,41 @@
-"""CLOVE on Clove Notch (notch/ in this repository): Clove reports its own work there the way a
+r"""CLOVE on Clove Notch (notch/ in this repository): Clove reports its own work there the way a
 coding agent does, as its own "CLOVE" pill. What he asked, each tool as it runs, the reply, finished jobs, and a
 plan waiting for approval, with Allow / Deny on Clove Notch that approve or reject it here.
 
-Clove Notch listens on $XDG_RUNTIME_DIR/clove-notch.sock (one JSON line per event, the hook format of its
-pipe.rs). A PermissionRequest keeps the connection open until someone clicks: Clove Notch writes back `allow` or
-`deny`. If Clove Notch isn't running every call is a no-op, so Clove never waits on it.
+Clove Notch listens on $XDG_RUNTIME_DIR/clove-notch.sock on Linux and on the named pipe
+\\.\pipe\clove-notch-<SID> on Windows (one JSON line per event, the hook format of its pipe.rs). A
+PermissionRequest keeps the connection open until someone clicks: Clove Notch writes back `allow` or `deny`.
+If Clove Notch isn't running every call is a no-op, so Clove never waits on it.
 """
 import asyncio
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 
 log = logging.getLogger("clove.notch")
-SOCK = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "clove-notch.sock"
+WINDOWS = sys.platform == "win32"
+# the same place Clove Notch looks (notch/src-tauri/src/platform/linux.rs)
+SOCK = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid() if not WINDOWS else 0}") / "clove-notch.sock"
 SESSION = "clove"
 DECISION_WAIT_S = 105                # Clove Notch answers within its own 108 s
+
+
+def _pipe_name() -> str:
+    import win_desktop
+    return f"clove-notch-{win_desktop.user_sid()}"
+
+
+async def _open():
+    """A (reader, writer) pair to Clove Notch: its Unix socket, or on Windows its named pipe."""
+    if not WINDOWS:
+        return await asyncio.open_unix_connection(str(SOCK))
+    loop = asyncio.get_running_loop()
+    reader = asyncio.StreamReader()
+    proto = asyncio.StreamReaderProtocol(reader)
+    transport, _ = await loop.create_pipe_connection(lambda: proto, rf"\\.\pipe\{_pipe_name()}")
+    return reader, asyncio.StreamWriter(transport, proto, reader, loop)
 
 
 class Notch:
@@ -28,6 +48,11 @@ class Notch:
 
     @property
     def available(self) -> bool:
+        if WINDOWS:
+            try:
+                return _pipe_name() in os.listdir("\\\\.\\pipe\\")
+            except OSError:
+                return False
         return SOCK.exists()
 
     def _payload(self, event: str, **fields) -> dict:
@@ -42,11 +67,11 @@ class Notch:
     async def _write(self, payload: dict):
         """Connect and send one event line; returns the open connection, or None if Clove Notch isn't there."""
         try:
-            r, w = await asyncio.wait_for(asyncio.open_unix_connection(str(SOCK)), 0.5)
+            r, w = await asyncio.wait_for(_open(), 0.5)
             w.write((json.dumps(payload) + "\n").encode())
             await w.drain()
             return r, w
-        except (OSError, asyncio.TimeoutError, ConnectionError):
+        except (OSError, asyncio.TimeoutError, ConnectionError, NotImplementedError, AttributeError):
             return None
 
     async def _drain(self):

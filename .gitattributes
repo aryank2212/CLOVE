@@ -1,0 +1,9 @@
+# Windows scripts need Windows line endings, shell scripts need Unix ones, whatever the checkout's settings.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.iss text eol=crlf
+*.sh  text eol=lf
+assistant/scripts/clove-ctl text eol=lf
+packaging/linux/clove text eol=lf
+packaging/arch/PKGBUILD text eol=lf

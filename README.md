@@ -4,10 +4,11 @@
 
 # CLOVE
 
-**A voice assistant for your Linux desktop that does the work itself, and asks before anything risky.**
+**A voice assistant for your Linux or Windows desktop that does the work itself, and asks before anything risky.**
 
 ![Status: early access](https://img.shields.io/badge/status-early%20access-fb923c)
-![Linux](https://img.shields.io/badge/Linux-tested%20on%20Arch%20%2B%20Hyprland-0e0f11)
+![Linux](https://img.shields.io/badge/Linux-Arch%20%7C%20Fedora%20%7C%20Debian%20%7C%20Ubuntu-0e0f11)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0e0f11)
 ![Licence: AGPL-3.0 or commercial](https://img.shields.io/badge/licence-AGPL--3.0%20%7C%20commercial-34d399)
 
 </div>
@@ -42,13 +43,22 @@ something (installing, deleting, restarting, using sudo, sending or buying on a 
 
 | | |
 |---|---|
-| **Computer** | Linux with a graphical desktop. Tested on Arch Linux (Omarchy) with Hyprland on Wayland. The assistant should work on other distributions; Clove Notch is tested on Hyprland only. |
+| **Computer** | Linux with a graphical desktop (Arch, Fedora, Debian 12+, Ubuntu 24.04+, openSUSE; Hyprland, Sway, GNOME, KDE or X11) or Windows 10/11. Python 3.11 or newer. Day-to-day use is tested on Arch Linux (Omarchy) with Hyprland; see [Platforms](docs/PLATFORMS.md) for what works where. |
 | **Microphone and speakers** | Any; a headset works best. |
 | **An AI brain** | A free Google Gemini API key ([get one here](https://aistudio.google.com/apikey)), or an NVIDIA GPU with 8 GB for the fully local brain. |
 | **Chrome or Chromium** | For anything on the web. |
 | **To build Clove Notch** | Rust and Node.js (the installer tells you if they're missing). |
 
 ## Install
+
+**From a release** (no building): download the file for your system from [Releases](https://github.com/aryank2212/CLOVE/releases).
+- Debian, Ubuntu, Mint: `sudo apt install ./clove_*.deb`
+- Fedora: `sudo dnf install ./clove-*.rpm` · openSUSE: `sudo zypper install ./clove-*.rpm`
+- Arch: `sudo pacman -U clove-*.pkg.tar.zst`
+- Then, as yourself: `clove --setup`
+- Windows: run `CLOVE-…-windows-x64-setup.exe` (no administrator rights needed). It opens a window that asks the same questions as `install.sh`.
+
+**From the source** (Linux; on Windows run `install.ps1` in PowerShell instead):
 
 1. Download CLOVE:
    ```bash
@@ -61,7 +71,7 @@ something (installing, deleting, restarting, using sudo, sending or buying on a 
    ```
 3. Start it, or just log in again:
    ```bash
-   systemctl --user start clove
+   systemctl --user start clove      # or, without systemd:  assistant/run.sh
    ```
 4. Say **"Clove, what can you do?"**
 
@@ -120,5 +130,5 @@ of CLOVE, which uses its own. Third-party notices: [NOTICE.md](NOTICE.md).
 - [Clove Notch](notch/README.md): what it is and how to build it.
 - [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-**Status**: early access, 0.2.0 "Orange". Tested on one setup (Arch Linux with Hyprland and an NVIDIA GPU). Please report
+**Status**: early access, 0.3.0 "Orange". Used daily on one setup (Arch Linux with Hyprland and an NVIDIA GPU); other distributions and Windows are new, see [Platforms](docs/PLATFORMS.md). Please report
 what doesn't work in [Issues](https://github.com/aryank2212/CLOVE/issues).
