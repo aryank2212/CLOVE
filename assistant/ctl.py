@@ -73,11 +73,17 @@ async def command(a, line: str) -> str:
     if cmd == "speech":                          # Clove Notch's sound button: speech on|off|toggle|status
         want = {"off": True, "on": False, "toggle": not a.silent}.get(arg.strip().lower(), a.silent)
         return "silent" if a.set_silent(want) else "speaking"
-    if cmd == "reply":                           # a waiting reply: reply list | reply send|cancel [who]
-        ar = getattr(a, "autoreply", None)
+    if cmd == "reply":                           # reply list | reply send|cancel [who] | reply choose|skip <who|all>
+        ar = getattr(a, "autoreply", None)       # | reply mode [smart|ask|auto]
         if ar is None:
             return "error: replies aren't available"
         act, _, who = arg.strip().partition(" ")
+        if act == "mode":
+            import autoreply
+            import interaction
+            return interaction.set_value("reply_mode", who) if who.strip() else autoreply.reply_mode()
+        if act == "choose":
+            act = "reply"
         return ar.waiting() if act in ("", "list", "status") else await ar.decide(act, who)
     if cmd == "agenda":                          # Clove Notch's tasks, reminders and calendar: one JSON request, one JSON answer
         import agenda

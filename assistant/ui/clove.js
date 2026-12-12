@@ -12,7 +12,7 @@ const S = {
   engine: null, info: null, prefs: {}, services: [], svcChecked: 0, tel: null, ws: null,
   plan: null, acts: new Map(), cur: {}, last: { you: null, clove: null }, events: [], unread: 0,
   overview: null, route: null, view: 'today', lastSend: { text: '', t: 0 }, since: 0, shown: true,
-  insights: null, days: 7,
+  insights: null, days: 7, replies: { asks: [], mode: 'smart' },
 };
 let ws, failures = 0;
 
@@ -562,7 +562,7 @@ function renderSettings() {
     <div class="row"><div class="lab">Chimes<small>Short sounds when CLOVE hears you and when jobs finish.</small></div>${sw('earcons', p.earcons, 'Chimes')}</div>
     <div class="row"><div class="lab">Read out new messages<small>When WhatsApp, Instagram, X, LinkedIn and the like notify you, CLOVE says who wrote and offers to reply. Not during dictation, focus or a call.</small></div>${sw('announce', p.announce !== false, 'Read out new messages')}</div>
     <div class="row"><div class="lab">Send messages to Telegram when I'm away<small>While the screen is locked, or nothing has moved for a while, new messages also go to your Telegram bot. Needs a Telegram bot of its own (CLOVE_TELEGRAM_BOT_TOKEN) and TELEGRAM_CHAT_ID.</small></div>${sw('forward', p.forward !== false, 'Send messages to Telegram when away')}</div>
-    <div class="row"><div class="lab">Reply to messages for me<small>WhatsApp only, never in groups: CLOVE answers new messages briefly as your assistant, says you'll get back to them, and tells you what it sent. It never shares your details or agrees to anything, skips codes, money and companies, and replies to each person at most once every 30 minutes.</small></div>${sw('autoreply', !!p.autoreply, 'Reply to messages for me')}</div>
+    <div class="row"><div class="lab">Reply to messages for me<small>WhatsApp and Instagram, never in groups: CLOVE answers people briefly, reads the chat first and skips anyone you've already answered. It never shares your details or agrees to anything, skips codes, money and companies, and replies to each person at most once every 30 minutes. When it asks first is set under Replies below.</small></div>${sw('autoreply', !!p.autoreply, 'Reply to messages for me')}</div>
     <div class="row"><div class="lab">Answer my calls<small>When a call rings on WhatsApp Web, or on your phone while it is connected to this PC over Bluetooth, CLOVE picks up as your assistant, takes a message and keeps talking if they want to. Never money, codes or promises. You hear both sides live, and get a summary on Telegram afterwards (CLOVE's own bot).</small></div>${sw('answercalls', !!p.answercalls, 'Answer my calls')}</div>
     <div class="row"><div class="lab">Talk to callers in Hindi<small>On calls CLOVE speaks natural, everyday Hindi (Hinglish is fine), and switches to English only if the caller does.</small></div>${sw('callhindi', !!p.callhindi, 'Talk to callers in Hindi')}</div>
     <div class="row"><div class="lab">Mind the music<small>While music or a video plays, CLOVE wakes only to "Clove, …" said clearly, and falls asleep sooner, so songs aren't taken for you.</small></div>${sw('musicaware', p.musicaware !== false, 'Mind the music')}</div>
@@ -617,6 +617,11 @@ function chipList(key, items, none) {
     : `<span class="quiet">${none}</span>`}</div>
     <div class="addrow"><input class="field" id="ia-${key}" placeholder="Add…" aria-label="Add to ${key}" data-enter="ia-add-${key}"><button class="btn" id="ia-add-${key}" data-ia-add="${key}">Add</button></div>`;
 }
+const REPLY_HELP = {
+  smart: 'Smart: CLOVE answers a fresh message by itself, but after a restart, when Chrome reopens with old notifications, when several people write at once, or after you\'ve been away a while, it lists who wrote and asks who to reply to.',
+  ask: 'Always ask: CLOVE never replies until you pick who, by voice, on the Today page or on Telegram.',
+  auto: 'Automatic: CLOVE replies by itself, as before, one chat at a time, and still skips anyone you\'ve already answered.',
+};
 function talkSettings() {
   const I = S.insights?.settings;
   if (!I) return `<div class="label">How CLOVE talks to you</div><div class="card quiet">${S.conn ? 'Loading…' : 'Shown once CLOVE is running.'}</div>`;
@@ -634,6 +639,14 @@ function talkSettings() {
       <div class="seg" role="group" aria-label="Confirmations">${['spoken', 'shown', 'silent'].map(k => `<button data-ia="acks" data-v="${k}" class="${I.acks === k ? 'on' : ''}">${cap(k)}</button>`).join('')}</div></div>
     <div class="row"><div class="lab">Offers on its own<small>Suggests a routine at the time you usually start it, and reminds you once about a VIP's message you haven't answered.</small></div>${isw('proactive', I.proactive, 'Offers on its own')}</div>
     <div class="row"><div class="lab">Start predicted routines for me<small>Instead of offering, it starts your morning plan, night log or weekly review at your usual time. Off by default.</small></div>${isw('autorun', I.autorun, 'Start predicted routines')}</div>
+  </div>
+  <div class="label">Replies</div><div class="card">
+    <div class="row"><div class="lab">When to ask before replying<small>${esc(REPLY_HELP[I.reply_mode || 'smart'])} You can also say "ask me first before replying", "smart replies" or "reply automatically", or tell Hermes on Telegram.</small></div>
+      <div class="seg" role="group" aria-label="When to ask before replying">${[['smart', 'Smart'], ['ask', 'Always ask'], ['auto', 'Automatic']].map(([k, l]) => `<button data-ia="reply_mode" data-v="${k}" class="${(I.reply_mode || 'smart') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    ${(I.reply_mode || 'smart') === 'smart' ? `<div class="row"><div class="lab">Away long enough to ask<small>In Smart, once you've been away from the PC this long, CLOVE asks first (on Telegram while you're away).</small></div>
+      <div class="seg" role="group" aria-label="Away long enough to ask">${[[15, '15 min'], [30, '30 min'], [60, '1 hour'], [180, '3 hours']].map(([k, l]) => `<button data-ia="reply_ask_after" data-v="${k}" class="${Number(I.reply_ask_after || 30) === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>` : ''}
+    <div class="row"><div class="lab">Write replies as<small>CLOVE: says it's your assistant. You: written in your own voice, and held for a minute so you can stop it.</small></div>
+      <div class="seg" role="group" aria-label="Write replies as">${[['clove', 'CLOVE'], ['me', 'You']].map(([k, l]) => `<button data-ia="reply_as" data-v="${k}" class="${(I.reply_as || 'clove') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
   </div>
   <div class="label">Your voice</div><div class="card">
     ${voiceRows()}
@@ -912,6 +925,39 @@ document.addEventListener('keydown', e => {
 // ---------- connection ----------
 function reset() { feed.textContent = ''; S.acts.clear(); S.cur = {}; S.last = { you: null, clove: null }; S.events = []; }
 
+// ---------- "Who should I reply to?" ----------
+// People whose WhatsApp or Instagram messages wait for his word (autoreply.py). Nothing is sent until he picks;
+// CLOVE reads each chat first and skips anyone he has already answered.
+const MODE_NAME = { smart: 'Smart', ask: 'Ask first', auto: 'Automatic' };
+function replyCard(r) {
+  const asks = r.asks || [];
+  const el = h('div', 'task attn replies');
+  el.innerHTML = `<div class="title"><span>Who should I reply to?</span><span class="tag pending">${esc(MODE_NAME[r.mode] || 'Smart')}</span></div>
+    <p class="hint">Nothing goes out until you pick. I read each chat first and skip anyone you've already answered.</p><div class="rq"></div>`;
+  const list = el.querySelector('.rq');
+  const act = (op, who, btns) => { btns.forEach(b => b.disabled = true);
+    if (!send({ type: 'reply', op, who })) { btns.forEach(b => b.disabled = false); toast('Not connected to CLOVE: nothing was sent or skipped.', 'warn'); } };
+  asks.forEach(a => {
+    const row = h('div', 'rrow', `<span class="app ${esc((a.app || '').toLowerCase())}"></span><div class="who"><div class="n"></div><div class="m"></div></div>
+      <span class="when"></span><div class="rb"><button class="btn small">Skip</button><button class="btn small primary">Reply</button></div>`);
+    row.querySelector('.app').textContent = (a.app || 'msg').slice(0, 2).toUpperCase();
+    row.querySelector('.app').title = a.app || '';
+    row.querySelector('.n').textContent = a.who + (a.count > 1 ? `  \u00b7 ${a.count} messages` : '');
+    row.querySelector('.m').textContent = a.text || '';
+    row.querySelector('.when').textContent = ago(a.at);
+    const [skip, yes] = row.querySelectorAll('button');
+    skip.onclick = () => act('skip', a.who, [skip, yes]); yes.onclick = () => act('reply', a.who, [skip, yes]);
+    list.appendChild(row);
+  });
+  if (asks.length > 1) {
+    const acts = h('div', 'acts', '<button class="btn">Skip all</button><button class="btn primary">Reply to all</button>');
+    const [no, yes] = acts.querySelectorAll('button');
+    no.onclick = () => act('skip', 'all', [no, yes]); yes.onclick = () => act('reply', 'all', [no, yes]);
+    el.appendChild(acts);
+  }
+  return el;
+}
+
 // ---------- Today ----------
 // What needs a decision, what is running, what just happened, and the machine, on one page.
 function renderToday() {
@@ -921,9 +967,11 @@ function renderToday() {
   const plan = S.plan && S.plan.approval === 'pending' ? S.plan : null;
   const fresh = Date.now() / 1000 - 15 * 60;       // a warning from hours ago is not waiting for anyone
   const notices = S.events.filter(e => (e.level === 'warn' || e.level === 'err') && e.ts > fresh).slice(-3).reverse();
-  const needs = $('today-needs'), count = (plan ? 1 : 0) + notices.length;
-  if (changed(needs, JSON.stringify([plan, notices.map(n => n.text)]))) {
+  const asks = S.replies.asks || [];
+  const needs = $('today-needs'), count = (plan ? 1 : 0) + notices.length + asks.length;
+  if (changed(needs, JSON.stringify([plan, notices.map(n => n.text), S.replies]))) {
     needs.textContent = '';
+    if (asks.length) needs.appendChild(replyCard(S.replies));
     if (plan) needs.appendChild(planCard(plan));
     notices.forEach(n => needs.appendChild(h('div', 'nr', `<span class="dot ${n.level === 'err' ? 'down' : 'warn'}"></span><div class="nm"><div class="t"></div><div class="s">${hhmm(n.ts)}</div></div>`)));
     notices.forEach((n, i) => needs.querySelectorAll('.nr .t')[i].textContent = n.text);
@@ -1018,7 +1066,8 @@ function connect() {
         if (!m.managed) try { m.mode === 'compact' ? resizeTo(380, 560) : resizeTo(1280, 800); } catch {}
         break;
       case 'overview': S.overview = m; if (S.view === 'systems') renderChecks(); break;
-      case 'insights': S.insights = m; if (S.view === 'today') renderToday(); if (S.view === 'analytics') renderAnalytics(); if (S.view === 'prefs') renderSettings(); break;
+      case 'replies': S.replies = { asks: m.asks || [], mode: m.mode || 'smart' }; renderToday(); break;
+      case 'insights': S.insights = m; if (m.replies) S.replies = m.replies; if (S.view === 'today') renderToday(); if (S.view === 'analytics') renderAnalytics(); if (S.view === 'prefs') renderSettings(); break;
     }
   };
 }

@@ -74,6 +74,9 @@ async def main():
     ar.draft = draft
     w = N.Notifications(a)
     N.BATCH_S = 0.05
+    AR.SETTLE_S = 0.05                                      # messages are looked at together after this
+    AR.STARTUP_GRACE_S = 0                                  # (the start-up backlog has its own test: test_reply_modes.py)
+    ar.started -= 1
 
     # ---- what gets an automatic reply ---------------------------------------------------------------
     check("a WhatsApp message from a person does", ar.wanted(note("Priya", "are you free tonight?")))
@@ -151,7 +154,8 @@ async def main():
 
     recent["json"] = json.dumps({"chat": "Rahul", "messages": [{"me": False, "text": "bhai notes bhej"},
                                                               {"me": True, "text": "abhi bhejta hu ruk"},
-                                                              {"me": True, "text": "check https://x.y"}]})
+                                                              {"me": True, "text": "check https://x.y"},
+                                                              {"me": False, "text": "bhej na"}]})
     ar3 = AR.AutoReply(a)
     seen = {}
 
@@ -166,6 +170,11 @@ async def main():
     lines, own = mystyle.examples("Rahul")
     check("his lines in that chat are learned (it keeps updating)", "abhi bhejta hu ruk" in lines)
     check("…but not a line with a link", not any("https" in x for x in lines))
+    recent["json"] = json.dumps({"chat": "Rahul", "messages": [{"me": False, "text": "bhej na"},
+                                                              {"me": True, "text": "haan 5 min"}]})
+    before = len([c for c in calls if c[0] == "wa_send"])
+    check("WhatsApp: his own message is last, he has answered: nothing sent",
+          await ar3.handle(note("Rahul", "bhej na")) == "" and len([c for c in calls if c[0] == "wa_send"]) == before)
     recent["json"] = json.dumps({"chat": "Someone Else", "messages": [{"me": True, "text": "galat chat"}]})
     await ar3.handle(note("Neha", "hi"))
     check("a chat whose title isn't the sender's teaches nothing", "galat chat" not in mystyle.examples("Someone Else")[0])
@@ -243,7 +252,7 @@ async def main():
     ar7 = AR.AutoReply(a)
     ar7.draft = draft
     b2 = len([c for c in calls if c[0] == "ig_send"])
-    check("his own message is last: nothing sent", await ar7.handle(note("sam.codes", "hi", "Instagram")) is None and len([c for c in calls if c[0] == "ig_send"]) == b2)
+    check("his own message is last: nothing sent", await ar7.handle(note("sam.codes", "hi", "Instagram")) == "" and len([c for c in calls if c[0] == "ig_send"]) == b2)
     ig["chat"] = "someone else"
     ig["recent"] = json.dumps({"chat": "someone else", "messages": [{"me": False, "text": "hi"}]})
     check("the wrong thread opened: nothing sent", await AR.AutoReply(a).handle(note("sam.codes", "hi", "Instagram")) is None)

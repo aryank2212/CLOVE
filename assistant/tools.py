@@ -113,6 +113,9 @@ DECLARATIONS = [
         "(time of the morning briefing), city (for the weather), language (auto | hindi | english), screen_calls (answer "
         "unknown numbers to find out who it is), persona (butler | friend: friend talks the way he does), reply_as (me | "
         "clove: auto-replies written as him, or as CLOVE), reply_hold (seconds a reply written as him waits, or off), "
+        "reply_mode (smart | ask | auto: smart asks who to reply to after a restart, a burst of old messages or a long "
+        "time away and answers fresh ones itself; ask always asks first; auto never asks), reply_ask_after (minutes away "
+        "after which smart mode asks), "
         "commute (on/off: only what matters is spoken), focus_playlist (what Spotify plays in focus sessions, or off), "
         "checkin_at / winddown_at (times, or off), narrate (on/off: say what a long job is doing while it runs). add/remove on lists: focus_apps (during focus only these are silenced), "
         "vip (people whose messages are always read out at once), muted (apps or people never read out; summarised daily at "
@@ -203,10 +206,14 @@ DECLARATIONS = [
         "Read them out numbered; when he picks one, send exactly it with that app's reply tool after reading it back.",
         {"who": _s("STRING"), "pick": _s("INTEGER", "the draft he chose (1-3): returns its text")}),
     _fn("pending_reply", "Replies waiting for his word: a reply written as him that is held before it goes (he can stop "
-        "it), a polished reply drafted for a client or teacher, or a message drafted with draft_message. list: what is "
-        "waiting. send: send it now (only when he said so). cancel: drop it. edit: new text (then it waits for his yes).",
-        {"action": _s("STRING", enum=["list", "send", "cancel", "edit"]), "who": _s("STRING"), "text": _s("STRING")},
-        ["action"]),
+        "it), a polished reply drafted for a client or teacher, a message drafted with draft_message, and people CLOVE "
+        "asked him about (\"who should I reply to?\"). list: what is waiting. send: send a held reply or draft now (only "
+        "when he said so). cancel: drop it. edit: new text (then it waits for his yes). reply: his answer to the question: "
+        "who = names, numbers from the list (\"1, 3\") or all; text = his own exact words if he said what to say, else "
+        "leave it empty and a reply is written for each (every chat is read first; anyone he already answered is skipped). "
+        "skip: don't reply to these (who, or all).",
+        {"action": _s("STRING", enum=["list", "send", "cancel", "edit", "reply", "skip"]), "who": _s("STRING"),
+         "text": _s("STRING")}, ["action"]),
     _fn("draft_message", "Write a message he wants to send, the way he texts that person (\"tell Arjun I'll push it "
         "tonight\"). Read the draft to him; send it only on his yes with pending_reply action=send.",
         {"who": _s("STRING"), "gist": _s("STRING", "what he wants to say, in his words"),

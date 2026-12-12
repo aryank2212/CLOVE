@@ -74,6 +74,10 @@ GROUPS = [
      {"reply_options", "pending_reply", "draft_message"}),
     (r"\b(cancel (?:it|that|the reply)|send it|send (?:it )?now|don'?t send|stop (?:it|the reply)|waiting|draft|tell \w+ (?:that|i)|"
      r"text \w+|message \w+|write to)\b", {"pending_reply", "draft_message"}),
+    # his answer to "who should I reply to?" (autoreply.py): "reply to 1 and 3", "all of them", "skip Sam", "nobody"
+    (r"\b(skip (?:all|them|everyone|\w+)|all of them|everyone|sabko|nobody|no one|none of them|reply (?:to )?(?:all|\d)|"
+     r"(?:ask me|ask first|don'?t ask|reply mode|auto ?reply|automatic(?:ally)? reply|smart mode))\b",
+     {"pending_reply", "customize"}),
     (r"\b(promis\w*|i said i'?d|i told \w+ i'?d|owe)\b", {"promises"}),
     (r"\b(mood|feel\w*|sad|low|tired|stressed|anxious|happy|check.?in|wind.?down|bedtime|sleep|skip tonight|"
      r"family|mom|mum|dad|call home|friends?|quiet|haven'?t talked|weekly|my week|learn(?:ed|t) about me|"

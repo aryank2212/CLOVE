@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import json
 import logging
+import time
 
 import websockets
 from websockets.asyncio.server import serve
@@ -61,6 +62,7 @@ def version_key(v: str) -> tuple:
 class Bridge:
     def __init__(self):
         self.ws = None
+        self.connected_at = -1e9                # when the extension last connected (time.monotonic())
         self.pending: dict[int, asyncio.Future] = {}
         self._ids = itertools.count(1)
         self._server = None
@@ -111,6 +113,7 @@ class Bridge:
 
     async def _handler(self, ws):
         self.ws = ws
+        self.connected_at = time.monotonic()    # Chrome just (re)started: its first notifications are often old ones
         log.info("Chrome extension connected")
         try:
             async for raw in ws:
