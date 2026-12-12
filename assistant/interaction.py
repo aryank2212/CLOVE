@@ -47,6 +47,9 @@ DEFAULTS = {
     "persona": "butler",        # butler (polite, "sir") | friend (talks the way he does: Hinglish, short, dry humour)
     "reply_as": "clove",        # auto-replies: clove (says it's his assistant) | me (written as him, autoreply.py)
     "reply_hold": 60,           # seconds a reply written as him waits (he can cancel or send now); 0 = sent at once
+    "reply_mode": "smart",      # auto-replies: smart (asks first after a restart, a burst or a long time away) | ask
+                                # (always asks who to reply to) | auto (replies by itself, as before; autoreply.py)
+    "reply_ask_after": 30,      # smart mode: minutes away from the PC after which CLOVE asks before replying
     "winddown_at": "",          # "00:30": the night wind-down (care.py); "" = off
     "checkin_at": "",           # "21:30": the daily mood check-in (care.py); "" = off
     "commute": False,           # commute mode: only what matters is spoken, messages as short summaries
@@ -54,6 +57,12 @@ DEFAULTS = {
     "narrate": True,            # say what a long job is doing while it runs (off: just the result)
 }
 LISTS = ("vip", "muted", "urgent_words", "focus_apps")
+REPLY_MODES = ("smart", "ask", "auto")
+# What he says for each reply mode ("ask me first", "just reply", "automatic"...).
+REPLY_MODE_WORDS = {"smart": "smart", "default": "smart", "normal": "smart", "ask": "ask", "ask me": "ask",
+                    "ask first": "ask", "ask me first": "ask", "always ask": "ask", "manual": "ask", "confirm": "ask",
+                    "auto": "auto", "automatic": "auto", "automatically": "auto", "just reply": "auto",
+                    "don't ask": "auto", "dont ask": "auto", "never ask": "auto", "on its own": "auto"}
 _lock = threading.Lock()
 _cache: dict | None = None
 _cache_mtime = 0.0
@@ -81,6 +90,7 @@ def _read() -> dict:
         data["acks"] = data["acks"] if data["acks"] in ACKS else "spoken"
         data["persona"] = data["persona"] if data["persona"] in ("butler", "friend") else "butler"
         data["reply_as"] = data["reply_as"] if data["reply_as"] in ("clove", "me") else "clove"
+        data["reply_mode"] = data["reply_mode"] if data["reply_mode"] in REPLY_MODES else "smart"
         _cache, _cache_mtime = data, m
         return data
 
@@ -259,6 +269,28 @@ def set_value(key: str, value) -> str:
             return "error: at most 10 minutes"
         data["reply_hold"] = v
         msg = f"Replies written as you wait {v} seconds, so you can cancel them." if v else "Replies written as you go out at once."
+    elif key in ("reply_mode", "reply_ask", "ask_before_reply", "ask_first"):
+        v = str(value).strip().lower().rstrip(".!")
+        if key != "reply_mode":                     # "ask first: on/off"
+            v = {"on": "ask", "yes": "ask", "true": "ask", "off": "auto", "no": "auto", "false": "auto"}.get(v, v)
+        v = REPLY_MODE_WORDS.get(v, v)
+        if v not in REPLY_MODES:
+            return "error: the reply mode is smart, ask or auto"
+        data["reply_mode"] = v
+        msg = {"smart": "Smart replies: I answer fresh messages myself, but after a restart, a pile of old messages or a "
+                        "long time away I ask you who to reply to first.",
+               "ask": "I'll always ask you who to reply to before I answer anyone.",
+               "auto": "I'll reply by myself again, without asking (I still skip chats you've already answered)."}[v]
+    elif key in ("reply_ask_after", "ask_after", "away_ask_after"):
+        t = str(value).strip().lower()
+        m = re.fullmatch(r"(\d{1,4})\s*(m|min|mins|minutes?|h|hr|hrs|hours?)?", t)
+        if not m:
+            return "error: say how many minutes, like 30 or 2 hours"
+        v = int(m.group(1)) * (60 if (m.group(2) or "").startswith("h") else 1)
+        if not 1 <= v <= 24 * 60:
+            return "error: between 1 minute and 24 hours"
+        data["reply_ask_after"] = v
+        msg = f"In smart mode I'll ask before replying once you've been away {v} minutes."
     elif key in ("winddown_at", "wind_down", "winddown", "bedtime", "checkin_at", "check_in", "mood_checkin"):
         k = "checkin_at" if key.startswith("check") or key.startswith("mood") else "winddown_at"
         v = parse_clock(str(value))
@@ -467,4 +499,5 @@ def describe() -> str:
             f"proactive offers {'on' if d['proactive'] else 'off'}; routines {'start by themselves' if d['autorun'] else 'are offered'}; "
             f"I talk {'like a friend, the way you do' if d['persona'] == 'friend' else 'like a butler'}; "
             f"replies for you are written {'as you' if d['reply_as'] == 'me' else 'as CLOVE'}; "
+            f"reply mode {d['reply_mode']}" + (f" (asks after {d['reply_ask_after']} min away)" if d['reply_mode'] == 'smart' else "") + "; "
             f"quiet hours {quiet}; VIPs: {', '.join(d['vip']) or 'none'}; muted: {', '.join(d['muted']) or 'none'}.")

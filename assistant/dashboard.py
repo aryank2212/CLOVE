@@ -414,6 +414,10 @@ class Dashboard:
             import insights
             snap = await asyncio.to_thread(insights.snapshot, max(1, min(days, 90)))
             snap["today"] = await asyncio.to_thread(self._today_extra)
+            ar = getattr(self.a, "autoreply", None)
+            if ar is not None:
+                import autoreply
+                snap["replies"] = {"asks": ar.ui_rows(), "mode": autoreply.reply_mode()}
             self.a.ui.send(type="insights", **snap)
         asyncio.create_task(go())
 
@@ -492,6 +496,20 @@ class Dashboard:
             self.a.ui.send(**self.info())
             if k == "pin" and self.prefs["compact"]:
                 asyncio.create_task(asyncio.to_thread(set_window, "compact", self.prefs["pin"]))
+            return True
+        if t == "reply":
+            # The Today page's "Who should I reply to?" card: reply to someone (or all), or leave them.
+            ar = getattr(self.a, "autoreply", None)
+            op, who = m.get("op"), str(m.get("who") or "")[:80]
+            if ar is None or op not in ("reply", "skip"):
+                return True
+
+            async def go():
+                out = await ar.decide(op, who)
+                self.a.ui.send(type="toast", level="warn" if out.startswith("error") else "info",
+                               text=out[7:] if out.startswith("error") else out)
+                ar.push_ui()
+            asyncio.create_task(go())
             return True
         if t == "observed_clear":
             import observed
